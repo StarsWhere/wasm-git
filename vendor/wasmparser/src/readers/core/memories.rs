@@ -23,7 +23,7 @@ impl<'a> FromReader<'a> for MemoryType {
         let pos = reader.original_position();
         let flags = reader.read_u8()?;
 
-        if (flags & !0b1111) != 0 {
+        if (flags & !0x3f) != 0 {
             bail!(pos, "invalid memory limits flags");
         }
 
@@ -32,7 +32,11 @@ impl<'a> FromReader<'a> for MemoryType {
         let has_max = flags & 0b0001 != 0;
         let has_page_size = flags & 0b1000 != 0;
 
+        let adm_bits = if flags & 0x10 != 0 { Some(reader.read_u8()?) } else { None };
+        let memtag = flags & 0x20 != 0;
         Ok(MemoryType {
+            adm_bits,
+            memtag,
             memory64,
             shared,
             initial: if reader.memory64() {

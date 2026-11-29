@@ -800,11 +800,22 @@ impl Module {
             debug_assert_eq!(DEFAULT_WASM_PAGE_SIZE, 1 << page_size_log2);
             DEFAULT_WASM_PAGE_SIZE
         };
+        let width = if ty.memory64 { 64 } else { 32 };
+        let ignored = u32::from(ty.adm_bits.unwrap_or(0));
+        if ty.adm_bits.is_some() && !self.features().adm_extension() {
+            return Err(Error::new("memory requires WasmADM", offset));
+        }
+        if ignored >= width || (ty.memtag && (ignored < 4 || !self.features().memtag_extension())) {
+            return Err(Error::new("invalid ADM or MTE memory type for this profile", offset));
+        }
+        let address_bits = if ty.memtag && ty.memory64 { (width - ignored).min(48) } else { width - ignored };
+        let domain_pages = (1u128 << address_bits) / u128::from(page_size);
         let true_maximum = if ty.memory64 {
             max_wasm_memory64_pages(page_size)
         } else {
             max_wasm_memory32_pages(page_size)
         };
+        let true_maximum = domain_pages.min(u128::from(true_maximum)) as u64;
         let err = format!("memory size must be at most {true_maximum:#x} {page_size}-byte pages");
         if ty.initial > true_maximum {
             return Err(Error::new(err, offset));

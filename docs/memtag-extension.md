@@ -1,6 +1,6 @@
 # uwvm2-ros VM instruction extension
 
-The maintained binary contract, full 19-instruction WasmMTE registry, globals-v2
+The maintained binary contract, WasmADM memory type, full 24-instruction WasmMTE registry, globals-v2
 convention and extension procedure are in [English](../documents/UWVM2_ROS_EXTENSIONS.eu_US.md)
 and [简体中文](../documents/UWVM2_ROS_EXTENSIONS.zh_CN.md).
 

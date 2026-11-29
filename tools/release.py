@@ -67,7 +67,8 @@ def memtag_module(edited, wide):
               (0x24, 0, 1), (0x25, 2, 1), (0x26, 2, 1), (0x27, 1, 1),
               (0x28, 1, 1), (0x29, 2, 1), (0x2a, 2, 1), (0x2b, 2, 0),
               (0x2c, 2, 0), (0x2d, 1, 1), (0x2e, 2, 1), (0x2f, 2, 1),
-              (0x36, 3, 1), (0x37, 4, 1), (0x38, 4, 1)]
+              (0x36, 3, 1), (0x37, 4, 1), (0x38, 4, 1),
+              *((opcode, 2, 1) for opcode in range(0x40, 0x45))]
     body = bytearray(b"\0\x02\x40")
     for opcode, inputs, outputs in shapes:
         body.extend(bytes([0x42 if wide else 0x41, 0]) * inputs)
@@ -76,8 +77,8 @@ def memtag_module(edited, wide):
         body.extend(b"\x1a" * outputs)
     body.extend(b"\x0b\x0b")
     return (b"\0asm\x01\0\0\0" + section(1, b"\x01\x60\0\0")
-            + section(3, b"\x01\0") + section(5, bytes([2, 4 if wide else 0, 1,
-                                                       4 if wide else 0, 1]))
+            + section(3, b"\x01\0") + section(5, bytes([2, 0x34 if wide else 0x30, 4, 1,
+                                                       0x34 if wide else 0x30, 4, 1]))
             + section(7, b"\x01\x01f\0\0")
             + section(10, b"\x01" + leb(len(body)) + body)
             + section(0, string("uwvm.memtag.linear.globals")
@@ -114,7 +115,7 @@ def smoke(args):
             inspected = json.loads(command("inspect", "memtag-new.wasm", "--json"))
             standard = inspected["audit"]["standard"]
             assert standard["validation"] == "valid", standard
-            assert sum(e["feature"] == "memtag_extension" for e in standard["evidence"]) == 19
+            assert sum(e["feature"] == "memtag_extension" and e["kind"] == "instruction" for e in standard["evidence"]) == 24
             changed = json.loads(command("diff", "memtag-old.wasm", "memtag-new.wasm",
                                          "--compact", "--format", "json"))
             assert changed["summary"]["functions_changed"] == 1, changed["summary"]

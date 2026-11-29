@@ -1,7 +1,7 @@
 # Exact Core features and maximal byte auditing
 
 wasm-git 0.1.4 recognizes the entire pinned wasmparser 0.263.0 Core grammar plus
-its independent uwvm memtag extension. Audit and diff always decode with the
+the private WasmADM and WasmMTE extensions. Audit and diff always decode with the
 **all-known** grammar. Selecting Core 1, 2 or 3 changes compatibility evidence;
 it never hides known instructions or changes their byte boundaries.
 

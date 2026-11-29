@@ -28,6 +28,11 @@ const OPS: &[(u8, &str, u8, u8)] = &[
     (0x36, "MemtagHint", 3, 1),
     (0x37, "MemtagHintstore", 4, 1),
     (0x38, "MemtagHintstorez", 4, 1),
+    (0x40, "MemtagClaim", 2, 1),
+    (0x41, "MemtagClaimz", 2, 1),
+    (0x42, "MemtagReserve", 2, 1),
+    (0x43, "MemtagActivate", 2, 1),
+    (0x44, "MemtagRelease", 2, 1),
 ];
 fn leb(mut value: u64) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -81,7 +86,7 @@ fn padded_memory_index_selects_the_declared_memory_type() {
             &[1, 0x60, 0, 1, if wide { 0x7e } else { 0x7f }],
         );
         section(&mut bytes, 3, &[1, 0]);
-        let memories = [2, 0, 1, if wide { 4 } else { 0 }, 1];
+        let memories = [2, 0, 1, if wide { 0x34 } else { 0x30 }, 4, 1];
         section(&mut bytes, 5, &memories);
         let mut instruction = instruction(0x20, 1);
         *instruction.last_mut().unwrap() = 0x81;
@@ -310,8 +315,8 @@ fn fixture(code: &[u8], operands: u8, results: u8, memory64: bool, wrong_inputs:
     let mut module = b"\0asm\x01\0\0\0".to_vec();
     section(&mut module, 1, &[1, 0x60, 0, 0]);
     section(&mut module, 3, &[1, 0]);
-    let flags = if memory64 { 4 } else { 0 };
-    section(&mut module, 5, &[2, flags, 1, flags, 1]);
+    let flags = if memory64 { 0x34 } else { 0x30 };
+    section(&mut module, 5, &[2, flags, 4, 1, flags, 4, 1]);
     section(&mut module, 7, &[1, 1, b'f', 0, 0]);
     let mut body = vec![0];
     let value64 = memory64 != wrong_inputs;
@@ -332,7 +337,7 @@ fn valid(bytes: &[u8], features: WasmFeatures) -> bool {
         .is_ok()
 }
 #[test]
-fn all_nineteen_instructions_keep_types_and_memory_indices_in_both_widths() {
+fn all_registered_instructions_keep_types_and_memory_indices_in_both_widths() {
     for &(opcode, name, inputs, outputs) in OPS {
         for wide in [false, true] {
             for memory in [0_u32, 1] {
@@ -466,7 +471,7 @@ fn result_type_comes_from_selected_memory_not_native_pointer_width() {
                 section(
                     &mut bytes,
                     5,
-                    &[2, if wide { 0 } else { 4 }, 1, if wide { 4 } else { 0 }, 1],
+                    &[2, if wide { 0 } else { 4 }, 1, if wide { 0x34 } else { 0x30 }, 4, 1],
                 );
                 let mut body = vec![0];
                 for _ in 0..inputs {

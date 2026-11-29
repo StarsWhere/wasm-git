@@ -6,12 +6,7 @@ memtag grammar, independent feature gate and typed operator validation. It is
 not an unmodified upstream release. The canonical crate SHA-256 is
 `4f5fa0a054ae153606df820eb0a84213e28cda41bbe04ba2628e71b6ba100fcb`.
 
-The memtag patch originated in wasm-git at
-`42e2c5e48ec657853b8d435342e8fdb617101538` and was ported to this release.
-The private flag uses bit 63 to avoid upstream component-feature bits. The
-previous local bounds-overflow fix is now supplied by upstream's checked
-reader implementation; no validation rule is relaxed. All upstream license
-files and VCS metadata remain intact.
+The private features use bits 62 (ADM) and 63 (MTE). Memory declarations, the 24 registered operators and their validation follow the [SDK wrwat source](https://github.com/UlteSoft/uwvm2-ros-sdk-v2/tree/505aecb91980df83d7fef242474ee660abd3d9cb/src/compilers/wrwat/vendor/wasmparser-memtag). The memory-index reader additionally enforces the [frozen VM single-memory encoding](https://github.com/UlteSoft/uwvm2-ros/blob/eb265a1bc11edb73ebf0cf470bab9bace817f06d/src/uwvm2/validation/standard/wasm3/memory_immediate.h). The original packed instruction reader derives from wasm-git commit `42e2c5e48ec657853b8d435342e8fdb617101538`.
 
 Memtag globals v2 metadata validation belongs to the enclosing project;
 this reader alone, like upstream wasmparser, treats custom payloads as opaque.

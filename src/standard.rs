@@ -69,6 +69,7 @@ impl Standard {
             "function_references" => WasmFeatures::FUNCTION_REFERENCES,
             "memory_control" => WasmFeatures::MEMORY_CONTROL,
             "memtag_extension" => WasmFeatures::MEMTAG_EXTENSION,
+            "adm_extension" => WasmFeatures::ADM_EXTENSION,
             "gc" => WasmFeatures::GC,
             "custom_page_sizes" => WasmFeatures::CUSTOM_PAGE_SIZES,
             "legacy_exceptions" => WasmFeatures::LEGACY_EXCEPTIONS,
@@ -1759,6 +1760,12 @@ impl<'a> Collector<'a> {
         }
     }
     fn memory_type(&mut self, path: &str, span: Span, ty: MemoryType) {
+        if let Some(bits) = ty.adm_bits {
+            self.record(path, span, "adm_extension", "structure", &format!("WasmADM memory ignores {bits} high address bits"), None);
+        }
+        if ty.memtag {
+            self.record(path, span, "memtag_extension", "structure", "four-bit WasmMTE tags on the declared memory", None);
+        }
         if ty.memory64 {
             self.record(
                 path,
@@ -2045,6 +2052,10 @@ impl<'a> Collector<'a> {
     }
     fn scan_limits(&mut self, reader: &mut BinaryReader<'_>, path: &str) -> wasmparser::Result<()> {
         let flags = reader.read_u8()?;
+        // This helper only receives validated table or memory types. Tables cannot set bit 4.
+        if flags & 0x10 != 0 {
+            reader.read_u8()?;
+        }
         for role in ["minimum", "maximum"] {
             if role == "maximum" && flags & 1 == 0 {
                 break;

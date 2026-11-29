@@ -22,9 +22,15 @@ ULEB32 遵循 WebAssembly 无符号 LEB：最多五字节，每字节从低到�
 不能授权读取后面的 memoryidx。标准 FB/FC/FD/FE 语法不变。本扩展不是已批准的
 Core 特性，core1/core2/core3 均不启用其指令。
 
+## WasmADM 与带标签内存
+
+导入和定义使用相同的单字节内存标志。`0x01` 表示有上限，`0x02` 表示共享，`0x04` 表示 memory64，`0x08` 在上下限之后附加 ULEB32 页大小指数。`0x10` 在最小页数**之前**插入一个原始无符号字节 N。`0x20` 为该内存声明四位 WasmMTE 标签。wrwat 在上下限之后依次写可选的 `shared`、`(adm N)`、`(mte)` 和 `(pagesize P)`。例如，`(memory i64 128 256 (adm 17) (mte) (pagesize 1))` 的类型字节是 `3D 11 80 01 80 02 00`。
+
+设地址宽度为 W，则 N 取 0 到 W−1。省略 ADM 和显式 `(adm 0)` 均使用普通地址域，后者仍需开启 ADM。带标签内存要求同时开启 ADM 与 MTE，且 N ≥ 4。页大小 P 为 1 或 65,536 字节，最小和最大页数均受 `2^(W−N)` 字节内完整页数以及索引类型最大值约束。带标签的 memory64 另有 `2^48` 字节上限。共享内存必须声明最大页数。内存索引先排列导入、后排列定义。链接时所有者的位宽、N、标签、页大小和共享属性须匹配，并满足导入的容量限制。
+
 ## WasmMTE 指令登记
 
-下列完整编号登记 19 条 WasmMTE 指令。其历史分配形似版本／域／操作字段，**但这
+下列完整编号登记 24 条 WasmMTE 指令。其历史分配形似版本／域／操作字段，**但这
 不是所有编号的通用解释规则**。每条指令独立规定一个 ULEB32(memoryidx) 立即数，
 memory64 的此立即数仍为 u32。所有栈操作数和结果均为选定 memory 的地址类型：
 memory32 为 i32、memory64 为 i64。输入按从深到浅排列。n 是无符号**字节长度**，
@@ -49,6 +55,11 @@ memory32 为 i32、memory64 为 i64。输入按从深到浅排列。n 是无符�
 - `0x01010036` `memtag.hint`: `[p, q, t] -> [p']`.
 - `0x01010037` `memtag.hintstore`: `[p, n, q, t] -> [p']`.
 - `0x01010038` `memtag.hintstorez`: `[p, n, q, t] -> [p']`.
+- `0x01010040` `memtag.claim`  `[p, n] -> [p']`
+- `0x01010041` `memtag.claimz`  `[p, n] -> [p']`
+- `0x01010042` `memtag.reserve`  `[p, n] -> [p']`
+- `0x01010043` `memtag.activate`  `[p, n] -> [p']`
+- `0x01010044` `memtag.release`  `[p, n] -> [p']`
 
 0x01010033（memtag.add）**保留并拒绝**，不杜撰算术和栈语义。未登记编号（包括
 保留的 GC 域编号）保持未知。识别线性内存指令不代表实现 guest GC tagging。
@@ -61,13 +72,7 @@ memtag.store memory 0: FF AB 80 84 08 00
 memtag.hintstorez memory 1: FF B8 80 84 08 01
 ```
 
-参考执行 ABI 中，memory32/64 的指针 tag 占高 4/8 位，allocation tag 按 16 字节
-granule 管理。load 读取 allocation tag，不是数据 load。tag-store 覆盖与范围相交
-的每个 granule，z 形式只清零 n 个数据字节。零长度 random-store 仍可能消费熵、
-改变返回指针 tag；disabled lowering 保留四种 z 指令按普通边界检查清零数据的
-效果。这些语义用于解释审计影响，wasm-git 不执行它们，也不认证运行时边界、
-owner、熵源、硬件 MTE 模式或并发安全。Unsafe-path 分析把 allocation-tag load
-和所有 tag-store 形式列为内存访问风险点。
+24 条指令均须选中 MTE 内存。关闭 multi-memory 时，立即数为单个零字节。开启后可使用合法填充的 ULEB32。两种位宽的分配粒度均为 16 字节，指针标签占 ADM 区域中的四位。标签位置由内存所有者选择，可用 `memtag.startbit` 查询。地址掩码先用于动态基址，再加指令静态偏移。`claim` 和 `claimz` 返回生效的指针，`claimz` 另清零数据。`reserve` 返回供 `activate` 生效的指针，`release` 退休对应的完整区间。这五个操作要求起点对齐、长度非零且为整粒度。
 
 ## Globals metadata 约定
 
@@ -107,7 +112,6 @@ memory index 强加给其他扩展族。不兼容修订分配新编号，启用�
 中英文规范、字节样例、异常输入、来源记录及发行测试同步维护。原始 custom／字节
 证据可能包含私有内容；解释过程不跟随嵌入 URL，也不访问运行时 owner。
 
-WasmMTE 映射与 globals 布局对照用户提供的 2026-11-08 设计 README，SHA-256：
-48492664d0e9fa2ffabbc600b3efeb33863f83dfd46ce7a74c6e9edab765db24；并按后续指示
-统一为通用 u32 编号空间。未经迁移补丁修改的外部 LLVM mt-2 producer 使用已废弃
-编码，不能直接生成本格式。
+`validate` 命令要求每个 globals 描述符选中带标签的内存，包括长度为零的范围。该命令按模块内内存索引检查初始容量和粒度重叠。VM 在链接时解析导入别名的最终所有者。
+
+[VM ADM](https://github.com/UlteSoft/uwvm2-ros/blob/eb265a1bc11edb73ebf0cf470bab9bace817f06d/src/uwvm2/extension/adm/types.h) · [VM WasmMTE](https://github.com/UlteSoft/uwvm2-ros/blob/eb265a1bc11edb73ebf0cf470bab9bace817f06d/src/uwvm2/extension/memtag/instruction.h) · [wrwat](https://github.com/UlteSoft/uwvm2-ros-sdk-v2/tree/505aecb91980df83d7fef242474ee660abd3d9cb/src/compilers/wrwat)

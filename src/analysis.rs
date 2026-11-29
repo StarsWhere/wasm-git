@@ -1274,7 +1274,12 @@ fn unsafe_sink_kind(opcode: &Opcode) -> Option<UnsafeSinkKindIr> {
         | Opcode::MemtagRandomstore
         | Opcode::MemtagRandomstorez
         | Opcode::MemtagHintstore
-        | Opcode::MemtagHintstorez => Some(UnsafeSinkKindIr::MemoryBulk),
+        | Opcode::MemtagHintstorez
+        | Opcode::MemtagClaim
+        | Opcode::MemtagClaimz
+        | Opcode::MemtagReserve
+        | Opcode::MemtagActivate
+        | Opcode::MemtagRelease => Some(UnsafeSinkKindIr::MemoryBulk),
         Opcode::TableCopy | Opcode::TableFill | Opcode::TableInit | Opcode::ElemDrop => {
             Some(UnsafeSinkKindIr::TableBulk)
         }

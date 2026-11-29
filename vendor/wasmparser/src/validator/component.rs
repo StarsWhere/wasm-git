@@ -4534,6 +4534,8 @@ impl ComponentState {
             memory64: ty.memory64,
             shared: false,
             page_size_log2: ty.page_size_log2,
+            adm_bits: ty.adm_bits,
+            memtag: ty.memtag,
         };
         if ty.memory64 {
             require_feature::cm64(

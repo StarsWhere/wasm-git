@@ -1533,6 +1533,8 @@ mod tests {
                 initial: 1,
                 maximum: Some(5),
                 page_size_log2: None,
+                adm_bits: None,
+                memtag: false,
             }
         );
 

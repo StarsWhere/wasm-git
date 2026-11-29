@@ -396,6 +396,11 @@ macro_rules! _for_each_operator_group {
                 MemtagHint { mem: u32 } => visit_memtag_hint (arity 3 -> 1)
                 MemtagHintstore { mem: u32 } => visit_memtag_hintstore (arity 4 -> 1)
                 MemtagHintstorez { mem: u32 } => visit_memtag_hintstorez (arity 4 -> 1)
+                MemtagClaim { mem: u32 } => visit_memtag_claim (arity 2 -> 1)
+                MemtagClaimz { mem: u32 } => visit_memtag_claimz (arity 2 -> 1)
+                MemtagReserve { mem: u32 } => visit_memtag_reserve (arity 2 -> 1)
+                MemtagActivate { mem: u32 } => visit_memtag_activate (arity 2 -> 1)
+                MemtagRelease { mem: u32 } => visit_memtag_release (arity 2 -> 1)
             }
 
             // 0xFE prefixed operators

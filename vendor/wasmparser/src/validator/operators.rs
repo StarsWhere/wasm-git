@@ -1138,6 +1138,14 @@ where
         }
     }
 
+    fn check_memtag_memory_index(&self, index: u32) -> Result<ValType> {
+        match self.resources.memory_at(index) {
+            Some(memory) if memory.memtag => Ok(memory.index_type()),
+            Some(_) => bail!(self.offset, "WasmMTE instruction requires a tagged ADM memory"),
+            None => bail!(self.offset, "unknown memory {}", index),
+        }
+    }
+
     /// Validates the `memarg` of a load instruction.
     ///
     /// Returns the shape of how to address what this `memarg` targets.
@@ -3499,107 +3507,122 @@ where
         Ok(())
     }
     fn visit_memtag_status(&mut self, mem: u32) -> Self::Output {
-        let ty = self.check_memory_index(mem)?;
+        let ty = self.check_memtag_memory_index(mem)?;
         self.push_operand(ty)?;
         Ok(())
     }
+    fn visit_memtag_claim(&mut self, mem: u32) -> Self::Output {
+        self.visit_memtag_untagstore(mem)
+    }
+    fn visit_memtag_claimz(&mut self, mem: u32) -> Self::Output {
+        self.visit_memtag_untagstore(mem)
+    }
+    fn visit_memtag_reserve(&mut self, mem: u32) -> Self::Output {
+        self.visit_memtag_untagstore(mem)
+    }
+    fn visit_memtag_activate(&mut self, mem: u32) -> Self::Output {
+        self.visit_memtag_untagstore(mem)
+    }
+    fn visit_memtag_release(&mut self, mem: u32) -> Self::Output {
+        self.visit_memtag_untagstore(mem)
+    }
     fn visit_memtag_extract(&mut self, mem: u32) -> Self::Output {
-        let ty = self.check_memory_index(mem)?;
+        let ty = self.check_memtag_memory_index(mem)?;
         self.pop_operand(Some(ty))?;
         self.push_operand(ty)?;
         Ok(())
     }
     fn visit_memtag_insert(&mut self, mem: u32) -> Self::Output {
-        let ty = self.check_memory_index(mem)?;
+        let ty = self.check_memtag_memory_index(mem)?;
         self.pop_operand(Some(ty))?;
         self.pop_operand(Some(ty))?;
         self.push_operand(ty)?;
         Ok(())
     }
     fn visit_memtag_tagbits(&mut self, mem: u32) -> Self::Output {
-        let ty = self.check_memory_index(mem)?;
+        let ty = self.check_memtag_memory_index(mem)?;
         self.push_operand(ty)?;
         Ok(())
     }
     fn visit_memtag_startbit(&mut self, mem: u32) -> Self::Output {
-        let ty = self.check_memory_index(mem)?;
+        let ty = self.check_memtag_memory_index(mem)?;
         self.push_operand(ty)?;
         Ok(())
     }
     fn visit_memtag_copy(&mut self, mem: u32) -> Self::Output {
-        let ty = self.check_memory_index(mem)?;
+        let ty = self.check_memtag_memory_index(mem)?;
         self.pop_operand(Some(ty))?;
         self.pop_operand(Some(ty))?;
         self.push_operand(ty)?;
         Ok(())
     }
     fn visit_memtag_sub(&mut self, mem: u32) -> Self::Output {
-        let ty = self.check_memory_index(mem)?;
+        let ty = self.check_memtag_memory_index(mem)?;
         self.pop_operand(Some(ty))?;
         self.pop_operand(Some(ty))?;
         self.push_operand(ty)?;
         Ok(())
     }
     fn visit_memtag_load(&mut self, mem: u32) -> Self::Output {
-        let ty = self.check_memory_index(mem)?;
+        let ty = self.check_memtag_memory_index(mem)?;
         self.pop_operand(Some(ty))?;
         self.push_operand(ty)?;
         Ok(())
     }
     fn visit_memtag_untag(&mut self, mem: u32) -> Self::Output {
-        let ty = self.check_memory_index(mem)?;
+        let ty = self.check_memtag_memory_index(mem)?;
         self.pop_operand(Some(ty))?;
         self.push_operand(ty)?;
         Ok(())
     }
     fn visit_memtag_untagstore(&mut self, mem: u32) -> Self::Output {
-        let ty = self.check_memory_index(mem)?;
+        let ty = self.check_memtag_memory_index(mem)?;
         self.pop_operand(Some(ty))?;
         self.pop_operand(Some(ty))?;
         self.push_operand(ty)?;
         Ok(())
     }
     fn visit_memtag_untagstorez(&mut self, mem: u32) -> Self::Output {
-        let ty = self.check_memory_index(mem)?;
+        let ty = self.check_memtag_memory_index(mem)?;
         self.pop_operand(Some(ty))?;
         self.pop_operand(Some(ty))?;
         self.push_operand(ty)?;
         Ok(())
     }
     fn visit_memtag_store(&mut self, mem: u32) -> Self::Output {
-        let ty = self.check_memory_index(mem)?;
+        let ty = self.check_memtag_memory_index(mem)?;
         self.pop_operand(Some(ty))?;
         self.pop_operand(Some(ty))?;
         Ok(())
     }
     fn visit_memtag_storez(&mut self, mem: u32) -> Self::Output {
-        let ty = self.check_memory_index(mem)?;
+        let ty = self.check_memtag_memory_index(mem)?;
         self.pop_operand(Some(ty))?;
         self.pop_operand(Some(ty))?;
         Ok(())
     }
     fn visit_memtag_random(&mut self, mem: u32) -> Self::Output {
-        let ty = self.check_memory_index(mem)?;
+        let ty = self.check_memtag_memory_index(mem)?;
         self.pop_operand(Some(ty))?;
         self.push_operand(ty)?;
         Ok(())
     }
     fn visit_memtag_randomstore(&mut self, mem: u32) -> Self::Output {
-        let ty = self.check_memory_index(mem)?;
+        let ty = self.check_memtag_memory_index(mem)?;
         self.pop_operand(Some(ty))?;
         self.pop_operand(Some(ty))?;
         self.push_operand(ty)?;
         Ok(())
     }
     fn visit_memtag_randomstorez(&mut self, mem: u32) -> Self::Output {
-        let ty = self.check_memory_index(mem)?;
+        let ty = self.check_memtag_memory_index(mem)?;
         self.pop_operand(Some(ty))?;
         self.pop_operand(Some(ty))?;
         self.push_operand(ty)?;
         Ok(())
     }
     fn visit_memtag_hint(&mut self, mem: u32) -> Self::Output {
-        let ty = self.check_memory_index(mem)?;
+        let ty = self.check_memtag_memory_index(mem)?;
         self.pop_operand(Some(ty))?;
         self.pop_operand(Some(ty))?;
         self.pop_operand(Some(ty))?;
@@ -3607,7 +3630,7 @@ where
         Ok(())
     }
     fn visit_memtag_hintstore(&mut self, mem: u32) -> Self::Output {
-        let ty = self.check_memory_index(mem)?;
+        let ty = self.check_memtag_memory_index(mem)?;
         self.pop_operand(Some(ty))?;
         self.pop_operand(Some(ty))?;
         self.pop_operand(Some(ty))?;
@@ -3616,7 +3639,7 @@ where
         Ok(())
     }
     fn visit_memtag_hintstorez(&mut self, mem: u32) -> Self::Output {
-        let ty = self.check_memory_index(mem)?;
+        let ty = self.check_memtag_memory_index(mem)?;
         self.pop_operand(Some(ty))?;
         self.pop_operand(Some(ty))?;
         self.pop_operand(Some(ty))?;
