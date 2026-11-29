@@ -497,13 +497,15 @@ fn allocation_tag_accesses_remain_visible_in_unsafe_path_analysis() {
     for &(opcode, name, inputs, outputs) in OPS {
         let expected = match opcode {
             0x27 => Some(UnsafeSinkKindIr::MemoryAccess),
-            0x29 | 0x2a | 0x2b | 0x2c | 0x2e | 0x2f | 0x37 | 0x38 => {
+            0x29..=0x2c | 0x2e | 0x2f | 0x37 | 0x38 | 0x40..=0x44 => {
                 Some(UnsafeSinkKindIr::MemoryBulk)
             }
-            _ => None,
+            0x20..=0x26 | 0x28 | 0x2d | 0x36 => None,
+            _ => panic!("missing allocation-tag access expectation for {name}"),
         };
         for wide in [false, true] {
             let bytes = fixture(&instruction(opcode, 1), inputs, outputs, wide, false);
+            assert!(valid(&bytes, WasmFeatures::all()), "{name}, memory64={wide}");
             let analysis = parse::parse_module(&bytes).unwrap().resolve().analyze();
             match expected {
                 Some(kind) => {
