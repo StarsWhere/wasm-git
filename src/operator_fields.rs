@@ -97,6 +97,11 @@ pub(crate) fn declaration(
                     f.read("element_type", |r| r.read::<RefType>())?;
                 }
                 let flags = f.read("limits_flags", |r| r.read_u8())?;
+                if kind == 5 && flags & 0x10 != 0 {
+                    f.feature = "adm_extension";
+                    f.read("adm_bits", |r| r.read_u8())?;
+                    f.feature = "core_types";
+                }
                 f.read("minimum", |r| r.read_var_u64())?;
                 if flags & 1 != 0 {
                     f.read("maximum", |r| r.read_var_u64())?;

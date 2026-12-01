@@ -23,6 +23,7 @@ pub const CORE_FEATURES: &[(&str, F)] = &[
     ("threads", F::THREADS),
     ("wide-arithmetic", F::WIDE_ARITHMETIC),
     ("custom-page-sizes", F::CUSTOM_PAGE_SIZES),
+    ("adm", F::ADM_EXTENSION),
     ("memtag", F::MEMTAG_EXTENSION),
     ("floats", F::FLOATS),
     ("gc-types", F::GC_TYPES),
@@ -57,7 +58,7 @@ pub fn validate(bytes: &[u8], features: F) -> Result<(), String> {
     Validator::new_with_features(features)
         .validate_all(bytes)
         .map_err(|e| e.to_string())?;
-    validate_memtag_metadata(bytes, features.contains(F::MEMTAG_EXTENSION))?;
+    validate_memtag_metadata(bytes, features.contains(F::ADM_EXTENSION | F::MEMTAG_EXTENSION))?;
     Ok(())
 }
 
@@ -84,7 +85,7 @@ fn validate_memtag_metadata(bytes: &[u8], enabled: bool) -> Result<(), String> {
             }
             Payload::CustomSection(s) if s.name() == "uwvm.memtag.linear.globals" => {
                 if !enabled {
-                    return Err("memtag metadata requires the memtag feature".into());
+                    return Err("memtag metadata requires ADM and MTE".into());
                 }
                 if payload.replace(s.data()).is_some() {
                     return Err("duplicate memtag globals metadata".into());
@@ -114,6 +115,9 @@ fn validate_memtag_metadata(bytes: &[u8], enabled: bool) -> Result<(), String> {
             let memory = memories
                 .get(index as usize)
                 .ok_or("memtag memory index out of bounds")?;
+            if !memory.memtag {
+                return Err("memtag globals require a tagged ADM memory".into());
+            }
             let end = address
                 .checked_add(length)
                 .ok_or("memtag global range overflow")?;

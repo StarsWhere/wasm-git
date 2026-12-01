@@ -740,6 +740,21 @@ fn locals_field_error(path: &str, failure: crate::value_guard::FieldFailure) -> 
     .feature("invalid_encoding")
 }
 
+fn imported_memory_fields(
+    source: BinaryReader<'_>,
+    entry: &mut Region,
+    start: usize,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let mut limits = Region::new(
+        format!("{}/memory_type", entry.path),
+        Span::new(start, entry.span.end),
+        "imported linear memory type",
+    );
+    declaration_fields(source, &mut limits, 5, diagnostics);
+    entry.children.push(limits);
+}
+
 fn declaration_fields(
     source: BinaryReader<'_>,
     region: &mut Region,
@@ -841,6 +856,7 @@ fn core_section(
                 };
                 let mut region = Region::new(format!("{path}/group[{index}]"), span, description);
                 let shared = matches!(&imports, Imports::Compact2 { .. });
+                let single = matches!(&imports, Imports::Single(..));
                 if let Imports::Compact2 { ty, .. } = &imports {
                     let mut raw = source.clone();
                     raw.read_bytes(span.start - crate::input_offset(raw.original_position()))?;
@@ -853,13 +869,17 @@ fn core_section(
                     raw.read_u8()?; // Proven Compact2 discriminator, not a type byte.
                     let start = crate::input_offset(raw.original_position());
                     raw.read::<TypeRef>()?;
-                    region.children.push(Region::new(
+                    let mut entry = Region::new(
                         format!("{path}/group[{index}]/shared_type"),
                         Span::new(start, crate::input_offset(raw.original_position())),
                         format!(
                             "shared_type={ty:?}; encoded once for the group's actual name entries"
                         ),
-                    ));
+                    );
+                    if matches!(ty, TypeRef::Memory(m) if m.adm_bits.is_some() || m.memtag) {
+                        imported_memory_fields(source.clone(), &mut entry, start + 1, diagnostics);
+                    }
+                    region.children.push(entry);
                 }
                 let imports: Vec<_> = imports
                     .into_iter()
@@ -872,7 +892,7 @@ fn core_section(
                     if matches!(import.ty, TypeRef::Func(_) | TypeRef::FuncExact(_)) {
                         *imported_functions = imported_functions.saturating_add(1);
                     }
-                    region.children.push(Region::new(
+                    let mut entry = Region::new(
                         format!("{path}/group[{index}]/import[{i}]"),
                         Span::new(*start, end),
                         if shared {
@@ -880,7 +900,18 @@ fn core_section(
                         } else {
                             format!("{import:?}")
                         },
-                    ));
+                    );
+                    if !shared && matches!(import.ty, TypeRef::Memory(m) if m.adm_bits.is_some() || m.memtag) {
+                        let mut raw = source.clone();
+                        raw.read_bytes(*start - crate::input_offset(raw.original_position()))?;
+                        if single {
+                            raw.read_unlimited_string()?; // module
+                        }
+                        raw.read_unlimited_string()?; // item
+                        raw.read_u8()?; // proven memory kind
+                        imported_memory_fields(source.clone(), &mut entry, crate::input_offset(raw.original_position()), diagnostics);
+                    }
+                    region.children.push(entry);
                 }
                 Ok(region)
             },

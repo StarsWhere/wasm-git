@@ -1119,6 +1119,12 @@ fn convert_type_ref(type_ref: TypeRef, types: &[TypeIr]) -> Result<TypeRefIr, Pa
             exact: true,
         },
         TypeRef::Table(table) => TypeRefIr::Table(format!("{table:?}")),
+        TypeRef::Memory(memory) if memory.adm_bits.unwrap_or(0) == 0 && !memory.memtag => {
+            TypeRefIr::Memory(format!(
+                "MemoryType {{ memory64: {}, shared: {}, initial: {}, maximum: {:?}, page_size_log2: {:?} }}",
+                memory.memory64, memory.shared, memory.initial, memory.maximum, memory.page_size_log2
+            ))
+        }
         TypeRef::Memory(memory) => TypeRefIr::Memory(format!("{memory:?}")),
         TypeRef::Global(global) => TypeRefIr::Global(format!("{global:?}")),
         TypeRef::Tag(tag) => TypeRefIr::Tag(format!("{tag:?}")),

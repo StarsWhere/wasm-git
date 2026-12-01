@@ -77,7 +77,7 @@ pub fn module(seed: u64, edit: Option<u8>) -> Vec<u8> {
     let mut out = b"\0asm\x01\0\0\0".to_vec();
     frame(&mut out, 1, &[1, 0x60, 0, 0]);
     let flags = if wide { 4 } else { 0 } | if shared { 3 } else { 0 };
-    let mut mem = vec![flags, 1];
+    let mut mem = vec![flags | 0x30, 4, 1];
     if shared {
         mem.push(2);
     }

@@ -26,9 +26,15 @@ failure. Unknown IDs never license interpreting a following byte as memoryidx.
 Standard FB/FC/FD/FE families keep their standard grammars. This private extension
 is not an approved Core feature; core1/core2/core3 do not enable its instructions.
 
+## WasmADM and tagged memories
+
+In memory imports and definitions, flags are one byte. `0x01` adds a maximum, `0x02` selects shared memory, `0x04` selects memory64 and `0x08` appends a ULEB32 page-size exponent after the limits. `0x10` inserts one raw unsigned byte N immediately **before** the minimum. `0x20` requests four-bit WasmMTE tags. In wrwat the clauses after the limits are `shared`, `(adm N)`, `(mte)`, then `(pagesize P)`, as applicable. For example, `(memory i64 128 256 (adm 17) (mte) (pagesize 1))` has type bytes `3D 11 80 01 80 02 00`.
+
+N ranges from 0 through W−1 for address width W. Omitted ADM and explicit `(adm 0)` both select the ordinary address domain. The explicit declaration still needs the ADM feature. Tagged memories require the ADM and MTE features and N ≥ 4. For page size P of 1 or 65,536 bytes, both limits must fit the complete pages in `2^(W−N)` bytes and the index type's largest page count. Tagged memory64 also has a `2^48`-byte ceiling. A shared memory requires a maximum. Imports precede definitions in the memory index space. A linked owner must agree on width, N, tagging, page size and sharing and satisfy the import limits.
+
 ## WasmMTE instruction registry
 
-The following complete IDs register 19 WasmMTE instructions. Their historical
+The following complete IDs register 24 WasmMTE instructions. Their historical
 allocation resembles version/domain/operation fields, but **that allocation is
 not a global interpretation rule**. Each instruction below independently takes
 one ULEB32(memoryidx). Memory64 also uses u32 for this immediate. Every stack
@@ -55,6 +61,11 @@ i64 for memory64. Inputs run deepest to topmost. The length n is an unsigned
 - `0x01010036` `memtag.hint`: `[p, q, t] -> [p']`.
 - `0x01010037` `memtag.hintstore`: `[p, n, q, t] -> [p']`.
 - `0x01010038` `memtag.hintstorez`: `[p, n, q, t] -> [p']`.
+- `0x01010040` `memtag.claim`  `[p, n] -> [p']`
+- `0x01010041` `memtag.claimz`  `[p, n] -> [p']`
+- `0x01010042` `memtag.reserve`  `[p, n] -> [p']`
+- `0x01010043` `memtag.activate`  `[p, n] -> [p']`
+- `0x01010044` `memtag.release`  `[p, n] -> [p']`
 
 0x01010033 (memtag.add) is **reserved and rejected**, with no invented arithmetic
 or stack semantics. All unregistered IDs, including reserved GC-domain IDs,
@@ -68,15 +79,7 @@ memtag.store memory 0: FF AB 80 84 08 00
 memtag.hintstorez memory 1: FF B8 80 84 08 01
 ```
 
-In the referenced execution ABI, pointer tags occupy the high 4/8 bits of
-memory32/64 addresses; allocation tags cover 16-byte granules. memtag.load reads
-an allocation tag, not data. Tag stores affect every granule intersecting the
-range; z variants clear exactly n data bytes. Zero-length random-store may still
-consume entropy and change its returned pointer tag. Disabled lowering preserves
-the ordinary bounds-checked zeroing of all four z variants. These semantics
-explain audit impact; wasm-git does not execute them or certify runtime bounds,
-owner mappings, entropy, hardware MTE modes or concurrency safety. Unsafe-path
-analysis marks allocation-tag loads and all tag-store variants as memory sinks.
+All 24 instructions select an MTE memory. With multi-memory disabled its immediate is one zero byte. With multi-memory enabled it is a bounded ULEB32 and allows padding. Allocation granules are 16 bytes at both address widths. Pointer tags use four of the declared ADM bits. The owner selects the tag position, which code can query with `memtag.startbit`. Address masking applies to the dynamic base before adding a static memory offset. `claim` and `claimz` return a live pointer, with `claimz` also clearing the bytes. `reserve` returns a pointer for `activate`. `release` retires the exact extent. These operations take a nonempty aligned range of whole granules.
 
 ## Globals metadata convention
 
@@ -126,9 +129,6 @@ byte witnesses, malformed-input regressions, provenance and release smoke tests
 synchronized. Raw custom data and byte evidence may contain private content;
 interpretation never fetches embedded URLs or accesses runtime owners.
 
-The WasmMTE mapping and globals layout were checked against the supplied
-2026-11-08 design README, SHA-256
-48492664d0e9fa2ffabbc600b3efeb33863f83dfd46ce7a74c6e9edab765db24,
-with the subsequent user-directed generic u32 namespace clarification. The
-unmodified external LLVM mt-2 producer uses a superseded encoding and needs its
-separate migration patch before it can produce this format.
+The exact-feature `validate` command requires each globals descriptor to select a tagged memory, even for a zero-length range. It checks the declared initial size and granule overlap per module-local memory index. The VM resolves imported aliases to their canonical owners during linking.
+
+[VM ADM](https://github.com/UlteSoft/uwvm2-ros/blob/eb265a1bc11edb73ebf0cf470bab9bace817f06d/src/uwvm2/extension/adm/types.h) · [VM WasmMTE](https://github.com/UlteSoft/uwvm2-ros/blob/eb265a1bc11edb73ebf0cf470bab9bace817f06d/src/uwvm2/extension/memtag/instruction.h) · [wrwat](https://github.com/UlteSoft/uwvm2-ros-sdk-v2/tree/505aecb91980df83d7fef242474ee660abd3d9cb/src/compilers/wrwat)

@@ -384,6 +384,9 @@ define_wasm_features! {
         /// [proposal]: https://github.com/WebAssembly/multibyte-array-access
         pub multibyte_array_access: MULTIBYTE_ARRAY_ACCESS(1 << 45) = false;
 
+        /// WasmADM per-memory address masking.
+        pub adm_extension: ADM_EXTENSION(1 << 62) = false;
+
         /// WasmMTE in the uwvm2-ros VM instruction extension; not Core.
         pub memtag_extension: MEMTAG_EXTENSION(1 << 63) = false;
     }

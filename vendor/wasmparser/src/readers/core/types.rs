@@ -1999,6 +1999,10 @@ pub struct MemoryType {
     ///
     /// [The custom-page-sizes proposal]: https://github.com/WebAssembly/custom-page-sizes
     pub page_size_log2: Option<u32>,
+    /// Number of ignored most significant address bits, when explicitly declared.
+    pub adm_bits: Option<u8>,
+    /// Enables four-bit allocation tags on this memory.
+    pub memtag: bool,
 }
 
 impl MemoryType {

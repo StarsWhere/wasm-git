@@ -385,26 +385,62 @@
     {
       "path": "src/binary_reader.rs",
       "upstream_sha256": "8de573c18c66c36a1c8e88e8620d35fec9dd380bc3b2b7d96ace36556922494c",
-      "patched_sha256": "e8f05f25444558f14cd6b3e6ab86d043233f3cbb8a5202014e4c8b7e33434872",
-      "change": "Local uwvm packed-wire memtag grammar, independent bit 63, operator family or typed validation; upstream reader bounds retained."
+      "patched_sha256": "c8f3bfdb2b435b5b3f4777a0756451f4e2ee2346d9db0199d3e6b74f7011e169",
+      "change": "WasmADM declarations and four-bit WasmMTE grammar, feature gates or type validation, derived from the SDK wrwat reader."
     },
     {
       "path": "src/features.rs",
       "upstream_sha256": "9876bf28a7580f0539f7f5b6d6666bad50494dc922ca1faab2be140b7507eee2",
-      "patched_sha256": "daed9fa60aa072b240cc6d23ed7d5ed5a1482aa8aa5c020e703c5fa45eae7052",
-      "change": "Local uwvm packed-wire memtag grammar, independent bit 63, operator family or typed validation; upstream reader bounds retained."
+      "patched_sha256": "339d3248fbcd66b71d33063fe9de11d4ed69e4f4d7106fbd5fe9f0e140864d56",
+      "change": "WasmADM declarations and four-bit WasmMTE grammar, feature gates or type validation, derived from the SDK wrwat reader."
     },
     {
       "path": "src/lib.rs",
       "upstream_sha256": "27088d70b24192b0b0d58749a2d7596c8cb4dbc2f9b51d09d358fbf8697f8655",
-      "patched_sha256": "330a712fd801a79aa8f3757b4b6cca878cbe874f5fa746441024ad84558831d3",
-      "change": "Local uwvm packed-wire memtag grammar, independent bit 63, operator family or typed validation; upstream reader bounds retained."
+      "patched_sha256": "aec073fedd1d56dcf4774d077e63e531e62b08268c7d7934c65a8281227c4dda",
+      "change": "WasmADM declarations and four-bit WasmMTE grammar, feature gates or type validation, derived from the SDK wrwat reader."
+    },
+    {
+      "path": "src/readers/core/memories.rs",
+      "upstream_sha256": "a36d626d167569ee28feddbbfacd5d4211834bb2c8c3c522251a28ca15d229c0",
+      "patched_sha256": "1f36117672ca63e2d7553aee89d2a63cdd3353b461678fcf7c1232e58811cd8d",
+      "change": "WasmADM declarations and four-bit WasmMTE grammar, feature gates or type validation, derived from the SDK wrwat reader."
+    },
+    {
+      "path": "src/readers/core/types.rs",
+      "upstream_sha256": "e129b18519803a6f77840d621a1939fb979b99a6b1782d685f80080f6ec1cf87",
+      "patched_sha256": "c482dc28f6f02922db583d29f2355d6b0fb80866b5b8c902a3996b40de5c996f",
+      "change": "WasmADM declarations and four-bit WasmMTE grammar, feature gates or type validation, derived from the SDK wrwat reader."
+    },
+    {
+      "path": "src/validator/component.rs",
+      "upstream_sha256": "bf51613f9496229555611df40cbedd62739e85f19384babe7b737988d75cbac5",
+      "patched_sha256": "5850d5b68a2787918f0e6aa42d7560ed9633e055f07b5f6307a71129d4fb26bc",
+      "change": "WasmADM declarations and four-bit WasmMTE grammar, feature gates or type validation, derived from the SDK wrwat reader."
+    },
+    {
+      "path": "src/validator/component_types.rs",
+      "upstream_sha256": "6fec17099a5a62b076e6a713c355333a644cc304c480f9cfb35efb3df2af10be",
+      "patched_sha256": "88feea7b443801bd0aa83968d43157294159908bb9d824775f129e7843526d6b",
+      "change": "WasmADM declarations and four-bit WasmMTE grammar, feature gates or type validation, derived from the SDK wrwat reader."
+    },
+    {
+      "path": "src/validator/core.rs",
+      "upstream_sha256": "69884c300fd7b81ec14b29120e1bfb5fd9ee3286c31284f8dddaf7dbeafa74bf",
+      "patched_sha256": "39d9a9b6ae9c382956d5d5d572e0c0454d0095e7ca3b26e8e17f6cbb6157f1d2",
+      "change": "WasmADM declarations and four-bit WasmMTE grammar, feature gates or type validation, derived from the SDK wrwat reader."
     },
     {
       "path": "src/validator/operators.rs",
       "upstream_sha256": "d9b4cd67a702ed6f66d3ff92e8d9c6037d975eb71b25704b84c352e3b2065406",
-      "patched_sha256": "5b418fb473a355a5a68bb6a16b11502d9b287639aa4d554e9b032e2eb5d8749e",
-      "change": "Local uwvm packed-wire memtag grammar, independent bit 63, operator family or typed validation; upstream reader bounds retained."
+      "patched_sha256": "bf5fd8bbcdbab6ca8b3d58414d9bb6b1ceb56f1f0fe0ded96f9c4cdb65ba76d2",
+      "change": "WasmADM declarations and four-bit WasmMTE grammar, feature gates or type validation, derived from the SDK wrwat reader."
+    },
+    {
+      "path": "src/validator.rs",
+      "upstream_sha256": "9aa5dbb4142546516050eb4c760da5effeab92470b0c13ae349cdf7a5df14c99",
+      "patched_sha256": "9aa7224e2fe4446ef51637e5cbe75e9269c23f51b895e0ad953e153cda8c4e4d",
+      "change": "WasmADM declarations and four-bit WasmMTE grammar, feature gates or type validation, derived from the SDK wrwat reader."
     }
   ]
 }

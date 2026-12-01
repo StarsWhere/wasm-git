@@ -315,6 +315,11 @@ pub(crate) fn memory_index_failure(
                 0x0101_0036 => "memtag.hint memory index",
                 0x0101_0037 => "memtag.hintstore memory index",
                 0x0101_0038 => "memtag.hintstorez memory index",
+                0x0101_0040 => "memtag.claim memory index",
+                0x0101_0041 => "memtag.claimz memory index",
+                0x0101_0042 => "memtag.reserve memory index",
+                0x0101_0043 => "memtag.activate memory index",
+                0x0101_0044 => "memtag.release memory index",
                 _ => return None,
             }
         }
@@ -877,8 +882,11 @@ fn table_type(reader: &mut BinaryReader<'_>) -> Scan {
 fn memory_type(reader: &mut BinaryReader<'_>) -> Scan {
     let mut original = reader.clone();
     let flags = field_checked(reader, "memory limits flags", BinaryReader::read_u8)?;
-    if flags & !0b1111 != 0 {
+    if flags & !0x3f != 0 {
         return Err(Stop::Unproved);
+    }
+    if flags & 0x10 != 0 {
+        field_checked(reader, "memory ADM ignored bits", BinaryReader::read_u8)?;
     }
     // All-known decoding enables memory64 grammar for both address modes.
     // The address-width flag does not narrow these limit LEBs.
