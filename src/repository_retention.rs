@@ -195,6 +195,16 @@ impl Repository {
     }
 
     // These helpers are called with the writer lock already held.
+    #[cfg(feature = "server")]
+    pub(crate) fn can_retire_hosted_repository(&self) -> RepositoryResult<bool> {
+        let _writer = self.lock()?;
+        let store = self.retention_store()?;
+        let mut retained = false;
+        for bucket in [Bucket::Active, Bucket::Pinned] {
+            store.for_each(bucket, validate_retention_record, compare_retention_records, |_, _| { retained = true; Ok(()) })?;
+        }
+        Ok(!retained && !self.pending_pull_merge()?)
+    }
     pub(super) fn release_retention_roots(&self) -> RepositoryResult<Vec<String>> {
         let store = self.retention_store()?;
         let mut roots = Vec::new();

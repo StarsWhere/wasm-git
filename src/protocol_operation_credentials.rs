@@ -21,7 +21,7 @@ impl Request {
         repository_name(&self.repository)?;
         repository_component(actor)?;
         let identity = match &self.operation {
-            Operation::Advertise {} | Operation::Fetch {} | Operation::FetchSlice { .. }
+            Operation::Advertise {} | Operation::RepositoryRead { .. } | Operation::Fetch {} | Operation::FetchSlice { .. }
                 | Operation::ObjectSlice { .. } | Operation::RefsPage { .. }
                 | Operation::QueryScopedUpload { .. } => return Ok(None),
             Operation::QueryChunk { chunk } => {
@@ -52,6 +52,10 @@ impl Request {
                     RetentionCommand::Promote { operation } => format!("promote:{operation}"),
                     RetentionCommand::Close { operation } => format!("close:{operation}"),
                 }
+            }
+            Operation::PullMutation { mutation } => {
+                mutation.validate()?;
+                format!("pull:{}", mutation.operation_id)
             }
             _ => return Err("operation is not supported by the strict credential entry point".into()),
         };
@@ -88,6 +92,11 @@ impl OperationCredentialRequest {
         if let Operation::UploadChunk { chunk } = &self.request.operation {
             if self.operation_id != chunk.operation_id || self.payload_sha256 != chunk.payload_sha256 {
                 return Err("chunk issuance must bind its original operation and bytes".into());
+            }
+        }
+        if let Operation::PullMutation { mutation } = &self.request.operation {
+            if self.operation_id != mutation.operation_id || self.payload_sha256 != format!("{:x}", Sha256::digest([])) {
+                return Err("pull issuance must bind its original operation and empty payload".into());
             }
         }
         let receipt = OperationCredentialReceipt {

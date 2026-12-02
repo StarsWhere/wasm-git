@@ -843,6 +843,16 @@ fn exchange(
     payload: &[u8],
     allow_http: bool,
 ) -> RepositoryResult<(Response, Vec<u8>)> {
+    exchange_packet(remote, operation, payload, allow_http, false)
+}
+
+fn exchange_packet(
+    remote: &Remote,
+    operation: Operation,
+    payload: &[u8],
+    allow_http: bool,
+    retain_read_rejection: bool,
+) -> RepositoryResult<(Response, Vec<u8>)> {
     let configured_timeout = std::env::var("WASM_GIT_RPC_TIMEOUT_SECONDS")
         .map(Some)
         .or_else(|e| {
@@ -1048,6 +1058,10 @@ fn exchange(
         });
     }
     if !response.ok {
+        if retain_read_rejection && response.error.as_ref().is_some_and(|error| !error.is_empty() && error.len() <= 4096 && !error.contains('\0'))
+            && response.state.is_none() && response.tip.is_none() && payload.is_empty() {
+            return Ok((response, payload));
+        }
         return Err(format!(
             "remote rejected request: {}",
             response.error.as_deref().unwrap_or("unspecified error")
@@ -1124,6 +1138,66 @@ fn persist_upload_recovery(
 
 /// JSON is decoded and validated by the same native types used by the server.
 /// Credentials use the normal WASM_GIT_REMOTE_TOKEN mechanism, never arguments.
+pub fn ssh_inspect_cli(args: &[String]) -> RepositoryResult<String> {
+    if !args.is_empty() { return Err("usage: wasm-git --format json ssh-inspect < REQUEST".into()); }
+    crate::ssh_read_bridge::inspect(&crate::ssh_read_bridge::read_frame()?)
+}
+
+pub fn ssh_read_stream(args: &[String]) -> RepositoryResult<()> {
+    if args.len() != 1 || !args[0].starts_with("https://") { return Err("usage: wasm-git --format native ssh-read-rpc HTTPS_URL < REQUEST".into()); }
+    let frame = crate::ssh_read_bridge::read_frame()?;
+    let (request, payload, _) = crate::ssh_read_bridge::parse(&frame)?;
+    let remote = Remote { version: 1, name: "ssh-read-bridge".into(), url: args[0].clone(), allow_insecure_http: false };
+    let (header, response) = exchange_packet(&remote, request.operation.clone(), &payload, false, true)?;
+    crate::ssh_read_bridge::write_response(&request, &payload, &header, &response)
+}
+
+pub fn pull_mutation_cli(args: &[String]) -> RepositoryResult<String> {
+    let [url] = args else { return Err("usage: wasm-git --format json pull-mutation-rpc URL < MUTATION.json".into()); };
+    let mut input = Vec::new();
+    std::io::stdin().lock().take(65_537).read_to_end(&mut input).map_err(|e| e.to_string())?;
+    if input.len() > 65_536 { return Err("pull mutation request exceeds 64 KiB".into()); }
+    let mutation: protocol::PullMutation = serde_json::from_slice(&input).map_err(|e| format!("invalid pull mutation request: {e}"))?;
+    mutation.validate()?;
+    let remote = Remote { version: 1, name: "pull-mutation".into(), url: url.clone(), allow_insecure_http: false };
+    let expected_repository = parse_url(&remote.url)?.repository().to_owned();
+    let (_, bytes) = exchange(&remote, Operation::PullMutation { mutation: mutation.clone() }, &[], false)?;
+    let status: protocol::PullMutationStatus = crate::binary::decode(&bytes)?;
+    status.validate()?;
+    if status.operation_id != mutation.operation_id || status.repository != expected_repository {
+        return Err("pull mutation response does not match request".into());
+    }
+    serde_json::to_string(&status).map_err(|e| e.to_string())
+}
+
+pub fn repository_read_cli(args: &[String]) -> RepositoryResult<String> {
+    let (url, payload_file) = match args {
+        [url] => (url, None),
+        [url, payload] => (url, Some(payload)),
+        _ => return Err("usage: wasm-git --format json repository-read-rpc URL [PAYLOAD_FILE] < REQUEST.json".into()),
+    };
+    let mut input = Vec::new();
+    std::io::stdin().lock().take(65_537).read_to_end(&mut input).map_err(|e| e.to_string())?;
+    if input.len() > 65_536 { return Err("repository read request exceeds 64 KiB".into()); }
+    let request: protocol::RepositoryReadRequest = serde_json::from_slice(&input).map_err(|e| format!("invalid repository read request: {e}"))?;
+    let payload = if let Some(path) = payload_file {
+        let mut options = OpenOptions::new();
+        options.read(true);
+        crate::platform_fs::protect_lock_open(&mut options);
+        let file = options.open(path).map_err(|e| e.to_string())?;
+        if !file.metadata().map_err(|e| e.to_string())?.is_file() { return Err("repository read payload must be a regular file".into()); }
+        let mut bytes = Vec::new();
+        file.take(protocol::REPOSITORY_READ_PAYLOAD_BYTES as u64 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        bytes
+    } else { Vec::new() };
+    request.validate_payload(&payload)?;
+    let remote = Remote { version: 1, name: "read".into(), url: url.clone(), allow_insecure_http: false };
+    let (_, bytes) = exchange(&remote, Operation::RepositoryRead { request: request.clone() }, &payload, false)?;
+    let reply: protocol::RepositoryReadReply = crate::binary::decode(&bytes)?;
+    reply.validate_for(&request)?;
+    serde_json::to_string(&reply).map_err(|e| e.to_string())
+}
+
 pub fn retention_cli(args: &[String]) -> RepositoryResult<String> {
     let [url] = args else {
         return Err("usage: wasm-git --format json retention-rpc URL < REQUEST.json".into());

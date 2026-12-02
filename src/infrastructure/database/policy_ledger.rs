@@ -1612,6 +1612,7 @@ fn audit_validate_scope(
             observation.scope == AuditObservationScope::UploadSession
         }
         Operation::ReleaseRetention { .. } => observation.scope == AuditObservationScope::Retention,
+        Operation::PullMutation { .. } => observation.scope == AuditObservationScope::Pull,
         _ => false,
     };
     if !allowed {

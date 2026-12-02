@@ -117,6 +117,10 @@ impl OperationRecoveryRequest {
                 .validate()?;
                 self.require_empty_original_payload()?;
             }
+            Operation::PullMutation { mutation } => {
+                mutation.validate()?;
+                self.require_empty_original_payload()?;
+            }
             _ => return Err("operation has no restricted recovery contract".into()),
         }
         Ok(())
@@ -162,6 +166,7 @@ pub enum RecoveryState {
         #[serde(deserialize_with = "present_option")]
         record: Option<RetentionRecord>,
     },
+    Pull { status: PullMutationStatus },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -194,6 +199,12 @@ impl OperationRecoveryReply {
             return Err("recovery result does not match original scope".into());
         }
         match (&self.state, &request.original.request.operation) {
+            (RecoveryState::Pull { status }, Operation::PullMutation { .. }) => {
+                status.validate_scope(&request.original)?;
+                if self.action == RecoveryAuditAction::Close && matches!(status.state, PullMutationState::Unobserved) {
+                    return Err("recovery close did not establish a terminal pull operation".into());
+                }
+            }
             (
                 RecoveryState::Upload {
                     session,

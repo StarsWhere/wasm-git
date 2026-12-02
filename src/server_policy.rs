@@ -120,7 +120,13 @@ pub(super) fn bootstrap(root: &Path, input: &Path) -> Result<(), String> {
 }
 
 pub(super) fn request_guard(root: &Path, policy_enabled: bool) -> Result<Guard, String> {
-    let gate = gate(root, false)?;
+    load_guard(root, policy_enabled, false)
+}
+pub(super) fn namespace_guard(root: &Path) -> Result<Guard, String> {
+    load_guard(root, true, true)
+}
+fn load_guard(root: &Path, policy_enabled: bool, exclusive: bool) -> Result<Guard, String> {
+    let gate = gate(root, exclusive)?;
     let store = ledger::current(root)?;
     let generation = store.as_ref().map_or(0, |store| store.generation);
     let operation_credentials = store

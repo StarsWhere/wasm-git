@@ -4,6 +4,9 @@ use crate::pull::*;
 use crate::repository::{SignatureFormat, SigningIdentity};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+#[path = "server_pulls_strict.rs"]
+mod strict;
+pub(super) use strict::run as run_strict;
 
 #[derive(Clone)]
 pub(super) struct MergeSigner {
@@ -42,6 +45,14 @@ fn matches(pattern: &str, value: &str) -> bool {
         .map_or(pattern == value, |p| value.starts_with(p))
 }
 impl Protection {
+    pub(super) fn with_hosted(global: Option<&Self>, repository: &str, rules: Vec<protocol::HostingRule>) -> Result<Self,String> {
+        let mut result = global.cloned().unwrap_or(Self { version: 1, rules: Vec::new() });
+        for rule in rules {
+            result.rules.push(Rule { repository: repository.into(), branches: vec![rule.reference], required_reviews: rule.required_reviews,
+                required_checks: rule.check_issuers.keys().cloned().collect(), check_issuers: rule.check_issuers, methods: rule.methods });
+        }
+        result.validate()?; Ok(result)
+    }
     fn validate(&self) -> Result<(), String> {
         if self.version != 1 || self.rules.len() > 4096 {
             return Err("invalid protection version or rule count".into());
@@ -61,7 +72,8 @@ impl Protection {
             for branch in &r.branches {
                 let name = branch
                     .strip_prefix("refs/heads/")
-                    .ok_or("protection branches require refs/heads/ names")?;
+                    .or_else(|| branch.strip_prefix("refs/tags/"))
+                    .ok_or("protection rules require refs/heads/ or refs/tags/ names")?;
                 if name != "*" {
                     crate::repository::validate_ref_name(pattern_prefix(name))?;
                 }
@@ -133,7 +145,7 @@ pub(super) fn compile(input: &Path, output: &Path) -> Result<String, String> {
         .and_then(|_| file.sync_all())
         .map_err(|e| e.to_string())?;
     Ok(format!(
-        "compiled {} branch protection rules",
+        "compiled {} reference protection rules",
         value.rules.len()
     ))
 }
@@ -153,11 +165,36 @@ fn can_write(settings: &Settings, actor: &str, repo: &str, branch: &str) -> Resu
     Ok(())
 }
 fn owner_or_writer(settings: &Settings, repo: &str, p: &PullRecord) -> Result<(), String> {
-    if p.author == settings.actor {
+    if p.author == settings.actor
+        && can_write(
+            settings,
+            &settings.actor,
+            &p.source_repository,
+            &p.source_branch,
+        )
+        .is_ok()
+    {
         Ok(())
     } else {
         can_write(settings, &settings.actor, repo, &p.base_branch)
     }
+}
+fn check_issuer(settings: &Settings, name: &str, p: &PullRecord, context: &str) -> Result<(), String> {
+    can_write(settings, &settings.actor, name, &p.base_branch)?;
+    let reference = format!("refs/heads/{}", p.base_branch);
+    let mut authorized = false;
+    if let Some(protection) = &settings.protection {
+        for rule in protection.rules(name, &reference) {
+            if rule.required_checks.iter().any(|value| value == context) {
+                if !rule.check_issuers.get(context).is_some_and(|allowed| allowed.contains(&settings.actor)) {
+                    return Err("principal is not an allowed issuer for this check".into());
+                }
+                authorized = true;
+            }
+        }
+    }
+    if !authorized { return Err("principal is not an allowed issuer for this check".into()); }
+    Ok(())
 }
 fn source(
     settings: &Settings,
@@ -185,7 +222,7 @@ fn source(
     let (_, bundle) = repo.network_bundle(std::slice::from_ref(&head), &have)?;
     Ok((head, bundle))
 }
-fn approve(
+pub(super) fn approve(
     settings: &Settings,
     name: &str,
     p: &PullRecord,
@@ -197,12 +234,28 @@ fn approve(
         .as_ref()
         .map(|v| v.rules(name, &reference).collect())
         .unwrap_or_default();
-    let mut reviews = BTreeMap::new();
-    for e in p
+    if p.revisions.len() > 1
+        && !p
+            .events
+            .iter()
+            .any(|e| matches!(e.kind, PullEventKind::Refreshed { .. }))
+    {
+        return Err("pull request must be refreshed before reviews can be used".into());
+    }
+    // A review belongs to one capture, not just to a pair of commit IDs. The
+    // same IDs can recur after a refresh or after moving away and back.
+    let first_current = p
         .events
         .iter()
-        .filter(|e| e.head == p.head && e.base == p.base)
-    {
+        .rposition(|e| {
+            e.head != p.head
+                || e.base != p.base
+                || matches!(e.kind, PullEventKind::Refreshed { .. })
+        })
+        .map_or(0, |index| index + 1);
+    let current = &p.events[first_current..];
+    let mut reviews = BTreeMap::new();
+    for e in current {
         if let PullEventKind::Review { decision, .. } = e.kind {
             if decision != ReviewDecision::Comment
                 && can_write(settings, &e.actor, name, &p.base_branch).is_ok()
@@ -232,13 +285,11 @@ fn approve(
             ));
         }
         for context in &r.required_checks {
-            let check = p.events.iter().rev().find(|e| {
-                e.head == p.head
-                    && e.base == p.base
-                    && matches!(&e.kind,PullEventKind::Check{context:c,..} if c==context)
+            let check = current.iter().rev().find(|e| {
+                matches!(&e.kind,PullEventKind::Check{context:c,..} if c==context)
                     && r.check_issuers
                         .get(context)
-                        .is_none_or(|allowed| allowed.contains(&e.actor))
+                        .is_some_and(|allowed| allowed.contains(&e.actor))
                     && can_write(settings, &e.actor, name, &p.base_branch).is_ok()
             });
             if !check.is_some_and(|e| {
@@ -270,6 +321,9 @@ pub(super) fn run(
     repo: &Repository,
     command: PullCommand,
 ) -> Result<PullReply, String> {
+    run_with_scope(settings,name,repo,command,None)
+}
+fn run_with_scope(settings:&Settings,name:&str,repo:&Repository,command:PullCommand,scope:Option<&crate::repository::PullOperationScope>) -> Result<PullReply,String> {
     if command.mutates() && !settings.write {
         return Err("server is read-only".into());
     }
@@ -349,7 +403,7 @@ pub(super) fn run(
             let signing = identity
                 .as_ref()
                 .zip(settings.merge_signer.as_ref().map(|s| s.format));
-            let (prepared, bundle) = repo.prepare_pull_merge(
+            let (prepared, bundle) = repo.prepare_hosted_merge(
                 number,
                 version,
                 PullMergeOptions {
@@ -358,6 +412,7 @@ pub(super) fn run(
                     actor: &settings.actor,
                     signing,
                 },
+                scope,
                 |p| {
                     if p.head != head || p.base != base {
                         return Err(
@@ -374,7 +429,7 @@ pub(super) fn run(
                 new: Some(prepared.merge.as_ref().unwrap().commit.clone()),
                 force: false,
             }];
-            if let Err(error) = receive::publish(settings, name, repo, &bundle, &updates, &[], None)
+            if let Err(error) = receive::publish_named(settings, name, repo, &bundle, &updates, &[], None, scope.map(|s| s.operation_id.as_str()),Some((&prepared,method)))
             {
                 if error.publication_unknown {
                     return Err(format!(
@@ -428,7 +483,12 @@ pub(super) fn run(
                 version,
                 |p| {
                     Ok(match command {
-                        PullCommand::Update { title, body, .. } => {
+                        PullCommand::Update {
+                            title,
+                            body,
+                            refresh,
+                            ..
+                        } => {
                             owner_or_writer(settings, name, p)?;
                             if let Some(title) = title {
                                 p.title = title;
@@ -436,9 +496,16 @@ pub(super) fn run(
                             if let Some(body) = body {
                                 p.body = body;
                             }
-                            PullEventKind::Updated {
-                                title: p.title.clone(),
-                                body: p.body.clone(),
+                            if refresh {
+                                PullEventKind::Refreshed {
+                                    title: p.title.clone(),
+                                    body: p.body.clone(),
+                                }
+                            } else {
+                                PullEventKind::Updated {
+                                    title: p.title.clone(),
+                                    body: p.body.clone(),
+                                }
                             }
                         }
                         PullCommand::Close { .. } => {
@@ -490,21 +557,7 @@ pub(super) fn run(
                             description,
                             ..
                         } => {
-                            can_write(settings, &settings.actor, name, &p.base_branch)?;
-                            let reference = format!("refs/heads/{}", p.base_branch);
-                            if let Some(protection) = &settings.protection {
-                                for r in protection.rules(name, &reference) {
-                                    if r.check_issuers
-                                        .get(&context)
-                                        .is_some_and(|allowed| !allowed.contains(&settings.actor))
-                                    {
-                                        return Err(
-                                            "principal is not an allowed issuer for this check"
-                                                .into(),
-                                        );
-                                    }
-                                }
-                            }
+                            check_issuer(settings, name, p, &context)?;
                             PullEventKind::Check {
                                 context,
                                 state,
