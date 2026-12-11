@@ -21,7 +21,7 @@ impl Request {
         repository_name(&self.repository)?;
         repository_component(actor)?;
         let identity = match &self.operation {
-            Operation::Advertise {} | Operation::Fetch {} | Operation::FetchSlice { .. }
+            Operation::Advertise {} | Operation::RepositoryRead { .. } | Operation::Fetch {} | Operation::FetchSlice { .. }
                 | Operation::ObjectSlice { .. } | Operation::RefsPage { .. }
                 | Operation::QueryScopedUpload { .. } => return Ok(None),
             Operation::QueryChunk { chunk } => {
