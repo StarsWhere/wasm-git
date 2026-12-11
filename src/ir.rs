@@ -719,6 +719,11 @@ pub enum Opcode {
     BrOnCastDescEq,
     BrOnCastDescEqFail,
     Pause,
+    MemtagClaim,
+    MemtagClaimz,
+    MemtagReserve,
+    MemtagActivate,
+    MemtagRelease,
 }
 
 impl Opcode {
@@ -1442,6 +1447,11 @@ impl Opcode {
             Opcode::MemtagHint => "MemtagHint",
             Opcode::MemtagHintstore => "MemtagHintstore",
             Opcode::MemtagHintstorez => "MemtagHintstorez",
+            Opcode::MemtagClaim => "MemtagClaim",
+            Opcode::MemtagClaimz => "MemtagClaimz",
+            Opcode::MemtagReserve => "MemtagReserve",
+            Opcode::MemtagActivate => "MemtagActivate",
+            Opcode::MemtagRelease => "MemtagRelease",
             Opcode::Try => "Try",
             Opcode::ContNew => "ContNew",
             Opcode::ContBind => "ContBind",

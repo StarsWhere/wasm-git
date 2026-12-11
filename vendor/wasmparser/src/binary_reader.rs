@@ -1453,7 +1453,7 @@ impl<'a> BinaryReader<'a> {
         // grammars. Unknown opcodes never license an operand read.
         macro_rules! memory_instruction {
             ($visit:ident) => {{
-                let mem = probe.read_var_u32()?;
+                let mem = probe.read_memory_index_or_zero_if_not_multi_memory()?;
                 *self = probe;
                 visitor.$visit(mem)
             }};
@@ -1478,6 +1478,11 @@ impl<'a> BinaryReader<'a> {
             0x0101_0036 => memory_instruction!(visit_memtag_hint),
             0x0101_0037 => memory_instruction!(visit_memtag_hintstore),
             0x0101_0038 => memory_instruction!(visit_memtag_hintstorez),
+            0x0101_0040 => memory_instruction!(visit_memtag_claim),
+            0x0101_0041 => memory_instruction!(visit_memtag_claimz),
+            0x0101_0042 => memory_instruction!(visit_memtag_reserve),
+            0x0101_0043 => memory_instruction!(visit_memtag_activate),
+            0x0101_0044 => memory_instruction!(visit_memtag_release),
             _ => bail!(
                 pos,
                 "unknown uwvm2-ros VM instruction extension opcode: 0x{opcode:x}"

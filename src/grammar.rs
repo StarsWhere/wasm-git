@@ -22,13 +22,13 @@ pub struct GrammarContract {
 
 pub const CONTRACT: GrammarContract = GrammarContract {
     schema: "wasm-git-grammar-v1",
-    syntax_revision: "wasm-tools-1.263.0+uwvm-memtag-v2",
+    syntax_revision: "wasm-tools-1.263.0+uwvm-adm-tag4-v1",
     decoder: "wasmparser 0.263.0",
     upstream_revision: "7a2fa422cdf9aeeaf488a2acac8bc94a078bfa32",
     recognition: "all-known-core-and-registered-extensions",
     unknown_policy: "preserve-bytes-without-inferring-operands-or-invalidity",
     recovery: "independently-proven-length-delimited-boundaries-only",
-    typed_ir_revision: 2,
+    typed_ir_revision: 3,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]

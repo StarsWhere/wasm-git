@@ -4134,6 +4134,8 @@ impl<'a> SubtypeCx<'a> {
 
             // checked manually below to handle the default
             page_size_log2: _,
+            adm_bits: _,
+            memtag: _,
 
             // checked via `limits_match!` below.
             initial: _,
@@ -4144,6 +4146,9 @@ impl<'a> SubtypeCx<'a> {
         }
         if memory64 != b.memory64 {
             bail!(offset, "mismatch in index type used for memories")
+        }
+        if a.adm_bits.unwrap_or(0) != b.adm_bits.unwrap_or(0) || a.memtag != b.memtag {
+            bail!(offset, "mismatch in memory address or tag layout")
         }
         if a.page_size_log2() != b.page_size_log2() {
             bail!(offset, "mismatch in page size for memories")
