@@ -850,6 +850,10 @@ fn process_locked(
             read.validate_payload(payload)?;
             let state = repository.advertised_state()?;
             let reply = match &read.command {
+                protocol::RepositoryReadCommand::PushProtection { reference } => {
+                    protocol::RepositoryReadReply::PushProtection { version: 1, repository: request.repository.clone(), reference: reference.clone(),
+                        protected: settings.protection.as_ref().is_some_and(|protection| protection.protected(&request.repository, reference)) }
+                }
                 protocol::RepositoryReadCommand::Author { commit, public_key } => {
                     readable_commit(repository, &request.repository, commit)?;
                     let result = repository.inspect_author(commit, public_key.as_ref().map(|_| payload))?;
@@ -950,7 +954,7 @@ fn process_locked(
                     protocol::RepositoryReadReply::References { version: 1, branch: page.state.head, generation: page.generation, items, next: page.next }
                 }
             };
-            reply.validate_for(&read)?;
+            reply.validate_for_repository(&read, &request.repository)?;
             crate::binary::encode(&reply)?
         }
         Operation::ObjectSlice { id, offset } => {

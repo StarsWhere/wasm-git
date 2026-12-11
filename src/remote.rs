@@ -1194,7 +1194,7 @@ pub fn repository_read_cli(args: &[String]) -> RepositoryResult<String> {
     let remote = Remote { version: 1, name: "read".into(), url: url.clone(), allow_insecure_http: false };
     let (_, bytes) = exchange(&remote, Operation::RepositoryRead { request: request.clone() }, &payload, false)?;
     let reply: protocol::RepositoryReadReply = crate::binary::decode(&bytes)?;
-    reply.validate_for(&request)?;
+    reply.validate_for_repository(&request, parse_url(&remote.url)?.repository())?;
     serde_json::to_string(&reply).map_err(|e| e.to_string())
 }
 

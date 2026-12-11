@@ -29,6 +29,47 @@ const WASM: &[u8] = b"\0asm\x01\0\0\0";
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 #[test]
+fn push_protection_read_combines_hosted_and_global_rules_and_binds_credentials() {
+    let temp = Temp::new();
+    fs::set_permissions(&temp.0, fs::Permissions::from_mode(0o700)).unwrap();
+    Repository::init(temp.0.join("project")).unwrap();
+    set_policy(&temp.0, 0, policy(true, true));
+    let config = temp.0.join("protection.json"); let compiled = temp.0.join("protection.bin");
+    fs::write(&config, json!({"version":1,"rules":[{"repository":"project","branches":["refs/heads/main"],
+        "required_reviews":0,"required_checks":[],"check_issuers":{}}]}).to_string()).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_wasm-git-server")).arg("compile-protection").arg(&config).arg(&compiled).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let server = Server::start_with_protection(&temp.0, true, None, Some(&compiled));
+    issue(&temp.0, &issuance(460, "alice", "activate-protection-read", request("project", Operation::Advertise {}), &[], now()+120));
+    let manage = |number, revision, change| json!({"version":1,"actor":"alice","repository":"project","policy_generation":1,
+        "expires_at":now()+120,"operation_id":id(number),"expected_revision":revision,"change":change});
+    let enroll = success(command(&temp.0, "repository-manage", &manage(461, 0, json!("enroll"))));
+    assert_eq!(enroll["result"]["value"]["outcome"], "applied");
+    let protect = success(command(&temp.0, "repository-manage", &manage(462, 0, json!({"protect":[{
+        "reference":"refs/heads/hosted","required_reviews":0,"check_issuers":{},"methods":["FastForward"]}]}))));
+    assert_eq!(protect["result"]["value"]["outcome"], "applied");
+    for (number, reference, expected) in [(463, "refs/heads/main", true), (464, "refs/heads/hosted", true), (465, "refs/heads/free", false)] {
+        let read = protocol::RepositoryReadRequest { version: 1, command: protocol::RepositoryReadCommand::PushProtection { reference: reference.into() } };
+        let original = request("project", Operation::RepositoryRead { request: read.clone() });
+        let token = format!("protection-{number}");
+        issue(&temp.0, &issuance(number, "alice", &token, original.clone(), &[], now()+120));
+        let (header, payload) = rpc(&server.address, &token, &original, &[]).packet(); assert!(header.ok);
+        let reply: protocol::RepositoryReadReply = binary::decode(&payload).unwrap();
+        reply.validate_for_repository(&read, "project").unwrap();
+        assert!(reply.validate_for_repository(&read, "other").is_err());
+        match reply { protocol::RepositoryReadReply::PushProtection { repository, reference: actual, protected, .. } => {
+            assert_eq!(repository, "project"); assert_eq!(actual, reference); assert_eq!(protected, expected);
+        }, _ => panic!("unexpected protection reply") }
+        let wrong_ref = request("project", Operation::RepositoryRead { request: protocol::RepositoryReadRequest { version: 1,
+            command: protocol::RepositoryReadCommand::PushProtection { reference: "refs/heads/other".into() } } });
+        rpc(&server.address, &token, &wrong_ref, &[]).denied();
+        let wrong_repo = request("other", original.operation.clone());
+        rpc(&server.address, &token, &wrong_repo, &[]).denied();
+    }
+    assert!(protocol::RepositoryReadRequest { version: 1, command: protocol::RepositoryReadCommand::PushProtection { reference: "refs/tags/main".into() } }.validate().is_err());
+}
+
+#[test]
 fn strict_repository_read_is_bound_to_subject_request_and_current_policy() {
     let temp = Temp::new();
     fs::set_permissions(&temp.0, fs::Permissions::from_mode(0o700)).unwrap();

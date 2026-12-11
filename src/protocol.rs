@@ -463,6 +463,7 @@ pub enum RepositoryReadCommand {
     PullEvents { repository: String, number: u64, revision: u64, after: u64, limit: u16 },
     MergePreview { repository:String, number:u64, revision:u64, head:String, base:String },
     CollaborationEvidence { repository:String, offset:u64, expected:Option<String>, evidence:RepositoryReadPayload },
+    PushProtection { reference: String },
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -540,6 +541,7 @@ pub enum RepositoryReadReply {
     CollaborationBundle { version: u32, repository: String, sha256: String, size: u64, offset: u64, bytes: Vec<u8> },
     PullEvents { version: u32, repository: String, number: u64, revision: u64, items: Vec<RepositoryPullEvent>, next: Option<u64> },
     MergePreview { version:u32,repository:String,number:u64,revision:u64,head:String,base:String,fast_forward:bool,target_changed:bool,conflicts:Vec<String> },
+    PushProtection { version: u32, repository: String, reference: String, protected: bool },
 }
 fn validate_read_reference(name: &str, namespace: RefNamespace) -> Result<(), String> {
     let prefix = match namespace { RefNamespace::Branch => "refs/heads/", RefNamespace::Tag => "refs/tags/" };
@@ -551,6 +553,7 @@ impl RepositoryReadRequest {
     pub fn validate(&self) -> Result<(), String> {
         if self.version != 1 { return Err("invalid repository read version".into()); }
         match &self.command {
+            RepositoryReadCommand::PushProtection { reference } => validate_read_reference(reference, RefNamespace::Branch)?,
             RepositoryReadCommand::Author { commit, public_key } => {
                 crate::binary::oid(commit)?;
                 if let Some(public_key) = public_key {
@@ -620,9 +623,21 @@ impl RepositoryReadRequest {
     }
 }
 impl RepositoryReadReply {
+    pub fn validate_for_repository(&self, request: &RepositoryReadRequest, repository: &str) -> Result<(), String> {
+        repository_name(repository)?;
+        self.validate_for(request)?;
+        if let Self::PushProtection { repository: actual, .. } = self {
+            if actual != repository { return Err("push protection repository scope mismatch".into()); }
+        }
+        Ok(())
+    }
     pub fn validate_for(&self, request: &RepositoryReadRequest) -> Result<(), String> {
         request.validate()?;
         match (&request.command, self) {
+            (RepositoryReadCommand::PushProtection { reference: wanted }, Self::PushProtection { version, repository, reference, .. }) => {
+                repository_name(repository)?;
+                if *version != 1 || wanted != reference { return Err("push protection response scope mismatch".into()); }
+            }
             (RepositoryReadCommand::MergePreview {repository:r,number:n,revision:v,head:h,base:b},
              Self::MergePreview {version,repository,number,revision,head,base,conflicts,..}) => {
                 if *version!=1 || (r,n,v,h,b)!=(repository,number,revision,head,base) || conflicts.len()>4096 {return Err("merge preview scope mismatch".into());}
