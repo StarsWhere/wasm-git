@@ -439,6 +439,11 @@ pub enum Operation {
     PullMutation {
         mutation: PullMutation,
     },
+    HubPushBegin { operation_id: String, binding: UploadBinding },
+    HubPushChunk { operation_id: String, offset: u64 },
+    HubPushApply { operation_id: String },
+    HubPushInspect { operation_id: String },
+    HubPushClose { operation_id: String },
 }
 
 /// Each read is one exact operation-credential-bound RPC. This is intentionally

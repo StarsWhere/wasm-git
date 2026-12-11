@@ -29,6 +29,8 @@ static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 mod pulls;
 #[path = "remote_refspec.rs"]
 mod refspec;
+#[path = "remote_hub_push.rs"]
+mod hub_push;
 pub fn pull_cli(args: &[String]) -> RepositoryResult<String> {
     pulls::run(args)
 }
@@ -1710,6 +1712,7 @@ fn update_ref(
     have: &[String],
     options: &[String],
     mode: PushMode,
+    hub: Option<&hub_push::PushLock>,
 ) -> RepositoryResult<()> {
     let RefChange {
         namespace,
@@ -1756,6 +1759,9 @@ fn update_ref(
             force,
         }
     };
+    if let Some(hub) = hub {
+        return hub.start(operation, &bundle, new.ok_or("Hub SSH push requires a branch tip")?);
+    }
     let (response, payload) = exchange(remote, operation, &bundle, mode.allow_http)?;
     if !payload.is_empty() || response.tip.as_deref() != new {
         return Err("remote acknowledgement does not match the requested exact ref update; publication outcome is unknown, inspect the remote before retrying".into());
@@ -2143,6 +2149,26 @@ fn push_command(root: &str, args: &[&str], allow_http: bool) -> RepositoryResult
         }
         Some((RefNamespace::Branch, local.head.clone(), Some(source)))
     };
+    let hub = if hub_push::is_hub_remote(&remote)? {
+        if batch || atomic || dry_run || delete || !push_options.is_empty() {
+            return Err("Hub SSH push supports one branch update without batch, deletion, dry-run or push options".into());
+        }
+        let (namespace, reference, tip) = planned.as_ref().ok_or("missing push update")?;
+        if !matches!(namespace, RefNamespace::Branch) || tip.is_none() {
+            return Err("Hub SSH push supports one nonempty branch update".into());
+        }
+        let guard = hub_push::PushLock::acquire(&repo, &remote)?;
+        if guard.resume_matching(reference, tip.as_deref().unwrap(), force || explicit_lease.is_some(), explicit_lease.as_ref())? {
+            if let Some((branch, source, previous)) = binding_source.filter(|_| !dry_run) {
+                let _lock = config_lock(&repo)?;
+                if load(&repo, &remote.name)? != remote { return Err("remote configuration changed after push recovery".into()); }
+                repo.set_upstream_checked(&branch, &remote.name, reference, &source, previous.as_ref())
+                    .map_err(|error| format!("remote push committed; local upstream update failed: {error}"))?;
+            }
+            return pretty(&serde_json::json!({"remote":remote.name,"namespace":"branch","name":reference,"tip":tip,"status":"pushed","upstream_configured":set_upstream}));
+        }
+        Some(guard)
+    } else { None };
     let (advertisement, empty) = advertise(&remote, allow_http)?;
     if !empty.is_empty() {
         return Err("advertisement unexpectedly contains a bundle".into());
@@ -2347,6 +2373,7 @@ fn push_command(root: &str, args: &[&str], allow_http: bool) -> RepositoryResult
                 .collect::<Vec<_>>(),
             &push_options,
             mode,
+            hub.as_ref(),
         )?;
     }
     if let Some((branch, tip, previous)) = binding_source.filter(|_| !dry_run) {
@@ -2415,6 +2442,10 @@ pub fn run(args: &[String]) -> RepositoryResult<String> {
         })
         .collect();
     match args.as_slice() {
+        ["hub-push-recover", root] => hub_push::recover_cli(root, "origin", false),
+        ["hub-push-recover", root, "--close"] => hub_push::recover_cli(root, "origin", true),
+        ["hub-push-recover", root, remote] => hub_push::recover_cli(root, remote, false),
+        ["hub-push-recover", root, remote, "--close"] => hub_push::recover_cli(root, remote, true),
         ["fork", url, destination] => {
             protocol::repository_name(destination)?;
             parse_url(url)?;

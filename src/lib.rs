@@ -59,6 +59,7 @@ mod rebase_commands;
 mod ref_commands;
 mod remote;
 mod ssh_read_bridge;
+mod ssh_push_bridge;
 mod replay_commands;
 mod report;
 pub mod repository;
@@ -367,7 +368,7 @@ pub fn client_main() {
     // envelopes before reading stdin, opening a listener or changing state.
     if format.machine()
         && ((args[1] == "cat-file" && object_batch::requested(&args[1..]))
-            || matches!(args[1].as_str(), "server" | "serve" | "ssh-read-rpc"))
+            || matches!(args[1].as_str(), "server" | "serve" | "ssh-read-rpc" | "ssh-push-reply"))
     {
         format.emit(&args[1], "", 1, Some("streaming commands require --format native; their stdout has its own binary/readiness protocol"), false);
         std::process::exit(1);
@@ -381,6 +382,10 @@ pub fn client_main() {
     }
     if args[1] == "ssh-read-rpc" {
         if let Err(error) = remote::ssh_read_stream(&args[2..]) { cli_error(&error); std::process::exit(1); }
+        return;
+    }
+    if args[1] == "ssh-push-reply" {
+        if let Err(error) = ssh_push_bridge::write_reply_cli(&args[2..]) { cli_error(&error); std::process::exit(1); }
         return;
     }
     if query_commands::handles(&args[1])
@@ -442,6 +447,7 @@ pub fn client_main() {
         "repository-read-rpc" => remote::repository_read_cli(&args[2..]),
         "pull-mutation-rpc" => remote::pull_mutation_cli(&args[2..]),
         "ssh-inspect" => remote::ssh_inspect_cli(&args[2..]),
+        "ssh-push-inspect" => ssh_push_bridge::inspect_cli(&args[2..]),
         "analysis-diff" => cmd_analysis_diff(&args[2..]),
         "analysis-patch" => cmd_analysis_patch(&args[2..]),
         "author-key-info" => cmd_author_key_info(&args[2..]),
@@ -486,7 +492,7 @@ pub fn client_main() {
         "pull" if args.len() >= 3 && !command_args::help_requested(&args[1..]) => {
             porcelain::with_clean_history(&args[2], |_| remote::run(&args[1..]))
         }
-        "remote" | "fetch" | "pull" | "push" => remote::run(&args[1..]),
+        "remote" | "fetch" | "pull" | "push" | "hub-push-recover" => remote::run(&args[1..]),
         "clone" | "fork" if args.get(2).is_some_and(|url| remote::is_remote_url(url)) => {
             remote::run(&args[1..])
         }
@@ -1378,6 +1384,7 @@ fn usage_text() -> String {
     line("  remote <DIR> [add NAME URL|remove NAME|-v] | fetch <DIR> [REMOTE]");
     line("  push <DIR> [REMOTE] [SRC:DST] | pull <DIR> [REMOTE] [BRANCH] -m <MESSAGE>");
     line("  push <DIR> [REMOTE] [LOCAL_BRANCH:REMOTE_BRANCH] --set-upstream");
+    line("  hub-push-recover <DIR> [REMOTE] [--close]");
     line("  pull <DIR> [REMOTE] [BRANCH] --ff-only [-m MESSAGE]");
     line("  clone <http(s)://HOST/REPO|ssh://USER@HOST/ROOT/REPO> <NEW_DIR>");
     line("  describe <DIR> [REV] [--tags] [--exact-match] [--always] [--long] [--first-parent] [--abbrev N]");

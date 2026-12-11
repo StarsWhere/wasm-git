@@ -498,6 +498,10 @@ fn process_locked(
         tip: None,
     };
     let bytes = match request.operation {
+        Operation::HubPushBegin { .. } | Operation::HubPushChunk { .. } | Operation::HubPushApply { .. }
+        | Operation::HubPushInspect { .. } | Operation::HubPushClose { .. } => {
+            return Err("Hub SSH push frames require the Hub gateway".into());
+        }
         Operation::PullMutation { mutation } => {
             if !settings.require_operation_credentials || !payload.is_empty() {
                 return Err("pull mutations require strict credentials and empty payload".into());
