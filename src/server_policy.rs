@@ -189,7 +189,14 @@ pub(super) fn check_issued_after(
     request_sha256: &str,
     cutoff: u64,
 ) -> Result<bool, String> {
-    ledger::check_issued_after(root, repository, actor, operation_id, request_sha256, cutoff)
+    ledger::check_issued_after(
+        root,
+        repository,
+        actor,
+        operation_id,
+        request_sha256,
+        cutoff,
+    )
 }
 
 pub(super) fn issue_credential(

@@ -19,9 +19,14 @@ impl PullOperationScope {
         crate::protocol::repository_name(&self.repository)
     }
     fn status(&self, state: PullMutationState) -> PullMutationStatus {
-        PullMutationStatus { version: 1, operation_id: self.operation_id.clone(),
-            request_sha256: self.request_sha256.clone(), actor: self.actor.clone(),
-            repository: self.repository.clone(), state }
+        PullMutationStatus {
+            version: 1,
+            operation_id: self.operation_id.clone(),
+            request_sha256: self.request_sha256.clone(),
+            actor: self.actor.clone(),
+            repository: self.repository.clone(),
+            state,
+        }
     }
 }
 
@@ -37,8 +42,12 @@ pub(super) struct Marker {
 impl Marker {
     fn validate(&self) -> RepositoryResult<()> {
         self.scope.validate()?;
-        if self.version != 1 || (!self.create && self.number.is_none())
-            || self.number.is_some_and(|n| n == 0 || n > crate::protocol::NODE_SAFE_INTEGER_MAX) {
+        if self.version != 1
+            || (!self.create && self.number.is_none())
+            || self
+                .number
+                .is_some_and(|n| n == 0 || n > crate::protocol::NODE_SAFE_INTEGER_MAX)
+        {
             return Err("invalid pull operation marker".into());
         }
         Ok(())
@@ -62,15 +71,24 @@ impl Repository {
         }
         Ok(path)
     }
-    pub(super) fn read_pull_marker(&self, scope: &PullOperationScope) -> RepositoryResult<Option<Marker>> {
+    pub(super) fn read_pull_marker(
+        &self,
+        scope: &PullOperationScope,
+    ) -> RepositoryResult<Option<Marker>> {
         scope.validate()?;
-        let path = self.pull_operation_directory(false)?.join(format!("{}.bin", scope.operation_id));
+        let path = self
+            .pull_operation_directory(false)?
+            .join(format!("{}.bin", scope.operation_id));
         match fs::symlink_metadata(&path) {
             Ok(metadata) => {
-                if metadata.len() > 65_536 { return Err("pull operation marker exceeds bound".into()); }
+                if metadata.len() > 65_536 {
+                    return Err("pull operation marker exceeds bound".into());
+                }
                 let marker: Marker = crate::binary::decode(&read_regular(&path)?)?;
                 marker.validate()?;
-                if marker.scope != *scope { return Err("pull operation identity conflict".into()); }
+                if marker.scope != *scope {
+                    return Err("pull operation identity conflict".into());
+                }
                 Ok(Some(marker))
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -79,93 +97,182 @@ impl Repository {
     }
     pub(super) fn save_pull_marker(&self, marker: &Marker) -> RepositoryResult<()> {
         marker.validate()?;
-        let path = self.pull_operation_directory(true)?.join(format!("{}.bin", marker.scope.operation_id));
+        let path = self
+            .pull_operation_directory(true)?
+            .join(format!("{}.bin", marker.scope.operation_id));
         self.atomic_write(&path, &crate::binary::encode(marker)?)
     }
-    fn pull_status_locked(&self, scope: &PullOperationScope, marker: Option<&Marker>) -> RepositoryResult<PullMutationStatus> {
-        let Some(marker) = marker else { return Ok(scope.status(PullMutationState::Unobserved)); };
+    fn pull_status_locked(
+        &self,
+        scope: &PullOperationScope,
+        marker: Option<&Marker>,
+    ) -> RepositoryResult<PullMutationStatus> {
+        let Some(marker) = marker else {
+            return Ok(scope.status(PullMutationState::Unobserved));
+        };
         if let Some(number) = marker.number {
             let path = self.pulls_directory(false)?.join(format!("{number}.bin"));
             match fs::symlink_metadata(&path) {
                 Ok(_) => {
                     let record = self.read_pull(number)?;
-                    for (index,event) in record.events.iter().enumerate() {
-                        if let PullEventKind::MutationApplied { operation_id, request_sha256, revision } = &event.kind {
+                    for (index, event) in record.events.iter().enumerate() {
+                        if let PullEventKind::MutationApplied {
+                            operation_id,
+                            request_sha256,
+                            revision,
+                        } = &event.kind
+                        {
                             if operation_id == &scope.operation_id {
-                                if marker.closed || request_sha256 != &scope.request_sha256 || event.actor != scope.actor {
-                                    return Err("pull operation receipt conflicts with its marker".into());
+                                if marker.closed
+                                    || request_sha256 != &scope.request_sha256
+                                    || event.actor != scope.actor
+                                {
+                                    return Err(
+                                        "pull operation receipt conflicts with its marker".into()
+                                    );
                                 }
-                                let receipt = PullMutationReceipt { operation_id: scope.operation_id.clone(),
-                                    request_sha256: scope.request_sha256.clone(), actor: scope.actor.clone(),
-                                    repository: scope.repository.clone(), number, revision: *revision,
-                                    head: event.head.clone(), base: event.base.clone(), merged_commit: if index>0 && matches!(record.events[index-1].kind,PullEventKind::Merged) {
-                                        Some(record.merge.as_ref().ok_or("missing merged commit")?.commit.clone()) } else { None } };
+                                let receipt = PullMutationReceipt {
+                                    operation_id: scope.operation_id.clone(),
+                                    request_sha256: scope.request_sha256.clone(),
+                                    actor: scope.actor.clone(),
+                                    repository: scope.repository.clone(),
+                                    number,
+                                    revision: *revision,
+                                    head: event.head.clone(),
+                                    base: event.base.clone(),
+                                    merged_commit: if index > 0
+                                        && matches!(
+                                            record.events[index - 1].kind,
+                                            PullEventKind::Merged
+                                        ) {
+                                        Some(
+                                            record
+                                                .merge
+                                                .as_ref()
+                                                .ok_or("missing merged commit")?
+                                                .commit
+                                                .clone(),
+                                        )
+                                    } else {
+                                        None
+                                    },
+                                };
                                 receipt.validate()?;
                                 return Ok(scope.status(PullMutationState::Applied { receipt }));
                             }
                         }
                     }
-                    if marker.create { return Err("reserved pull number belongs to another operation".into()); }
+                    if marker.create {
+                        return Err("reserved pull number belongs to another operation".into());
+                    }
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
                 Err(error) => return Err(error.to_string()),
             }
         }
-        Ok(scope.status(if marker.closed { PullMutationState::Closed } else { PullMutationState::Unobserved }))
+        Ok(scope.status(if marker.closed {
+            PullMutationState::Closed
+        } else {
+            PullMutationState::Unobserved
+        }))
     }
     pub(super) fn pull_operation_guard(&self, gate: &ServiceGuard) -> RepositoryResult<()> {
-        if gate.common_metadata != self.common_metadata { return Err("pull operation gate does not match repository".into()); }
+        if gate.common_metadata != self.common_metadata {
+            return Err("pull operation gate does not match repository".into());
+        }
         Ok(())
     }
-    pub(crate) fn pull_operation_status(&self, gate: &ServiceGuard, scope: &PullOperationScope) -> RepositoryResult<PullMutationStatus> {
+    pub(crate) fn pull_operation_status(
+        &self,
+        gate: &ServiceGuard,
+        scope: &PullOperationScope,
+    ) -> RepositoryResult<PullMutationStatus> {
         self.pull_operation_guard(gate)?;
         let _lock = self.lock()?;
         let marker = self.read_pull_marker(scope)?;
         self.pull_status_locked(scope, marker.as_ref())
     }
-    pub(crate) fn reserve_pull_operation(&self, gate: &ServiceGuard, scope: &PullOperationScope,
-        number: Option<u64>) -> RepositoryResult<PullMutationStatus> {
+    pub(crate) fn reserve_pull_operation(
+        &self,
+        gate: &ServiceGuard,
+        scope: &PullOperationScope,
+        number: Option<u64>,
+    ) -> RepositoryResult<PullMutationStatus> {
         self.pull_operation_guard(gate)?;
         let _lock = self.lock()?;
         let marker = match self.read_pull_marker(scope)? {
             Some(marker) => {
-                if marker.create != number.is_none() || (!marker.create && marker.number != number) {
+                if marker.create != number.is_none() || (!marker.create && marker.number != number)
+                {
                     return Err("pull operation resource conflict".into());
                 }
                 marker
             }
             None => {
-                let marker = Marker { version: 1, scope: scope.clone(), create: number.is_none(), number, closed: false };
+                let marker = Marker {
+                    version: 1,
+                    scope: scope.clone(),
+                    create: number.is_none(),
+                    number,
+                    closed: false,
+                };
                 self.save_pull_marker(&marker)?;
                 marker
             }
         };
         self.pull_status_locked(scope, Some(&marker))
     }
-    pub(crate) fn close_pull_operation(&self, gate: &ServiceGuard, scope: &PullOperationScope,
-        number: Option<u64>) -> RepositoryResult<PullMutationStatus> {
+    pub(crate) fn close_pull_operation(
+        &self,
+        gate: &ServiceGuard,
+        scope: &PullOperationScope,
+        number: Option<u64>,
+    ) -> RepositoryResult<PullMutationStatus> {
         self.pull_operation_guard(gate)?;
         let _lock = self.lock()?;
         let mut marker = self.read_pull_marker(scope)?.unwrap_or(Marker {
-            version: 1, scope: scope.clone(), create: number.is_none(), number, closed: false,
+            version: 1,
+            scope: scope.clone(),
+            create: number.is_none(),
+            number,
+            closed: false,
         });
         if marker.create != number.is_none() || (!marker.create && marker.number != number) {
             return Err("pull operation resource conflict".into());
         }
         let status = self.pull_status_locked(scope, Some(&marker))?;
-        if matches!(status.state, PullMutationState::Applied { .. } | PullMutationState::Closed) { return Ok(status); }
+        if matches!(
+            status.state,
+            PullMutationState::Applied { .. } | PullMutationState::Closed
+        ) {
+            return Ok(status);
+        }
         marker.closed = true;
         self.save_pull_marker(&marker)?;
         self.pull_status_locked(scope, Some(&marker))
     }
 }
 
-pub(super) fn append_receipt(record: &mut crate::pull::PullRecord, scope: &PullOperationScope) -> RepositoryResult<()> {
-    if record.version == 0 { return Err("pull receipt scope mismatch".into()); }
-    record.events.push(crate::pull::PullEvent { actor: scope.actor.clone(), timestamp: reflog_storage::reflog_timestamp()?,
-        base: record.base.clone(), head: record.head.clone(), kind: PullEventKind::MutationApplied {
-            operation_id: scope.operation_id.clone(), request_sha256: scope.request_sha256.clone(), revision: record.version,
-        } });
-    if !super::shared_pulls::captured_for_target(record, &scope.repository) { return Err("pull receipt scope mismatch".into()); }
+pub(super) fn append_receipt(
+    record: &mut crate::pull::PullRecord,
+    scope: &PullOperationScope,
+) -> RepositoryResult<()> {
+    if record.version == 0 {
+        return Err("pull receipt scope mismatch".into());
+    }
+    record.events.push(crate::pull::PullEvent {
+        actor: scope.actor.clone(),
+        timestamp: reflog_storage::reflog_timestamp()?,
+        base: record.base.clone(),
+        head: record.head.clone(),
+        kind: PullEventKind::MutationApplied {
+            operation_id: scope.operation_id.clone(),
+            request_sha256: scope.request_sha256.clone(),
+            revision: record.version,
+        },
+    });
+    if !super::shared_pulls::captured_for_target(record, &scope.repository) {
+        return Err("pull receipt scope mismatch".into());
+    }
     Ok(())
 }

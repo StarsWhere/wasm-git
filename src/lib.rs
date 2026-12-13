@@ -58,14 +58,14 @@ mod query_commands;
 mod rebase_commands;
 mod ref_commands;
 mod remote;
-mod ssh_read_bridge;
-mod ssh_push_bridge;
 mod replay_commands;
 mod report;
 pub mod repository;
 mod resolve;
 #[cfg(feature = "server")]
 mod server;
+mod ssh_push_bridge;
+mod ssh_read_bridge;
 pub mod standard;
 mod structured_diff;
 pub mod trace;
@@ -368,7 +368,10 @@ pub fn client_main() {
     // envelopes before reading stdin, opening a listener or changing state.
     if format.machine()
         && ((args[1] == "cat-file" && object_batch::requested(&args[1..]))
-            || matches!(args[1].as_str(), "server" | "serve" | "ssh-read-rpc" | "ssh-push-reply"))
+            || matches!(
+                args[1].as_str(),
+                "server" | "serve" | "ssh-read-rpc" | "ssh-push-reply"
+            ))
     {
         format.emit(&args[1], "", 1, Some("streaming commands require --format native; their stdout has its own binary/readiness protocol"), false);
         std::process::exit(1);
@@ -381,11 +384,17 @@ pub fn client_main() {
         return;
     }
     if args[1] == "ssh-read-rpc" {
-        if let Err(error) = remote::ssh_read_stream(&args[2..]) { cli_error(&error); std::process::exit(1); }
+        if let Err(error) = remote::ssh_read_stream(&args[2..]) {
+            cli_error(&error);
+            std::process::exit(1);
+        }
         return;
     }
     if args[1] == "ssh-push-reply" {
-        if let Err(error) = ssh_push_bridge::write_reply_cli(&args[2..]) { cli_error(&error); std::process::exit(1); }
+        if let Err(error) = ssh_push_bridge::write_reply_cli(&args[2..]) {
+            cli_error(&error);
+            std::process::exit(1);
+        }
         return;
     }
     if query_commands::handles(&args[1])
@@ -927,74 +936,127 @@ fn read_inputs(
 
 fn analysis_input(path: &str) -> Result<Vec<u8>, String> {
     let metadata = std::fs::symlink_metadata(path).map_err(|e| format!("analysis input: {e}"))?;
-    if !metadata.is_file() || metadata.len() > protocol::ANALYSIS_FILE_BYTES { return Err("analysis input exceeds the regular-file bound".into()); }
+    if !metadata.is_file() || metadata.len() > protocol::ANALYSIS_FILE_BYTES {
+        return Err("analysis input exceeds the regular-file bound".into());
+    }
     let bytes = std::fs::read(path).map_err(|e| format!("analysis input: {e}"))?;
-    if bytes.len() as u64 != metadata.len() { return Err("analysis input changed while reading".into()); }
+    if bytes.len() as u64 != metadata.len() {
+        return Err("analysis input changed while reading".into());
+    }
     Ok(bytes)
 }
 
 fn analysis_pair(base: &[u8], target: &[u8]) -> protocol::AnalysisPair {
     use sha2::Digest;
-    let file = |bytes: &[u8]| protocol::AnalysisFile { sha256: format!("{:x}", sha2::Sha256::digest(bytes)), bytes: bytes.len() as u64 };
-    protocol::AnalysisPair { version: 1, base: file(base), target: file(target) }
+    let file = |bytes: &[u8]| protocol::AnalysisFile {
+        sha256: format!("{:x}", sha2::Sha256::digest(bytes)),
+        bytes: bytes.len() as u64,
+    };
+    protocol::AnalysisPair {
+        version: 1,
+        base: file(base),
+        target: file(target),
+    }
 }
 
 fn cmd_author_key_info(args: &[String]) -> Result<String, String> {
     use std::io::Read;
-    if !args.is_empty() { return Err("usage: author-key-info < REQUEST.json".into()); }
+    if !args.is_empty() {
+        return Err("usage: author-key-info < REQUEST.json".into());
+    }
     let mut bytes = Vec::new();
-    std::io::stdin().lock().take(1_500_001).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-    if bytes.len() > 1_500_000 { return Err("author key request exceeds bound".into()); }
-    let request: protocol::AuthorKeyInfoRequest = serde_json::from_slice(&bytes).map_err(|e| format!("invalid author key request: {e}"))?;
+    std::io::stdin()
+        .lock()
+        .take(1_500_001)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > 1_500_000 {
+        return Err("author key request exceeds bound".into());
+    }
+    let request: protocol::AuthorKeyInfoRequest =
+        serde_json::from_slice(&bytes).map_err(|e| format!("invalid author key request: {e}"))?;
     let result = repository::author_key_info(request.format, &request.public_bytes()?)?;
     request.validate_reply(&result)?;
     serde_json::to_string(&result).map_err(|e| e.to_string())
 }
 
 fn cmd_analysis_diff(args: &[String]) -> Result<String, String> {
-    let [base_path, target_path] = args else { return Err("usage: analysis-diff BASE TARGET".into()); };
+    let [base_path, target_path] = args else {
+        return Err("usage: analysis-diff BASE TARGET".into());
+    };
     let base = analysis_input(base_path)?;
     let target = analysis_input(target_path)?;
     let pair = analysis_pair(&base, &target);
     let audit = audit::compare_with_standard(&base, &target, Standard::AllKnown)?;
-    if audit.changed != (base != target) { return Err("analysis byte comparison is inconsistent".into()); }
-    let semantic = match (normalize_bytes(&base, &audit.old), normalize_bytes(&target, &audit.new)) {
+    if audit.changed != (base != target) {
+        return Err("analysis byte comparison is inconsistent".into());
+    }
+    let semantic = match (
+        normalize_bytes(&base, &audit.old),
+        normalize_bytes(&target, &audit.new),
+    ) {
         (Ok(old), Ok(new)) => {
             let report = diff::diff_modules("base", &old, "target", &new);
             let s = report.summary;
             Some(protocol::AnalysisSemanticSummary {
-                types_added: s.types_added as u64, types_removed: s.types_removed as u64,
-                imports_added: s.imports_added as u64, imports_removed: s.imports_removed as u64,
-                exports_added: s.exports_added as u64, exports_removed: s.exports_removed as u64,
-                functions_added: s.functions_added as u64, functions_removed: s.functions_removed as u64,
-                functions_changed: s.functions_changed as u64, operator_replacements: s.operator_replacements as u64,
-                operator_insertions: s.operator_insertions as u64, operator_deletions: s.operator_deletions as u64,
+                types_added: s.types_added as u64,
+                types_removed: s.types_removed as u64,
+                imports_added: s.imports_added as u64,
+                imports_removed: s.imports_removed as u64,
+                exports_added: s.exports_added as u64,
+                exports_removed: s.exports_removed as u64,
+                functions_added: s.functions_added as u64,
+                functions_removed: s.functions_removed as u64,
+                functions_changed: s.functions_changed as u64,
+                operator_replacements: s.operator_replacements as u64,
+                operator_insertions: s.operator_insertions as u64,
+                operator_deletions: s.operator_deletions as u64,
                 control_region_moves: s.control_region_moves as u64,
                 similarity_search_complete: report.function_matching.similarity_search_complete,
             })
         }
         _ => None,
     };
-    let reply = protocol::AnalysisDiffReply { version: 1, pair: pair.clone(), changed: audit.changed,
-        edit_count: audit.edits.len() as u64, exact_minimal: audit.exact_minimal, semantic };
+    let reply = protocol::AnalysisDiffReply {
+        version: 1,
+        pair: pair.clone(),
+        changed: audit.changed,
+        edit_count: audit.edits.len() as u64,
+        exact_minimal: audit.exact_minimal,
+        semantic,
+    };
     reply.validate_for(&pair)?;
     serde_json::to_string(&reply).map_err(|e| e.to_string())
 }
 
 fn cmd_analysis_patch(args: &[String]) -> Result<String, String> {
     use sha2::Digest;
-    let [base_path, target_path, output_path] = args else { return Err("usage: analysis-patch BASE TARGET OUTPUT".into()); };
+    let [base_path, target_path, output_path] = args else {
+        return Err("usage: analysis-patch BASE TARGET OUTPUT".into());
+    };
     let base = analysis_input(base_path)?;
     let target = analysis_input(target_path)?;
     let pair = analysis_pair(&base, &target);
     let patch = patch::create(&base, &target)?;
     let encoded = patch.to_bytes()?;
-    if encoded.is_empty() || encoded.len() as u64 > protocol::ANALYSIS_PATCH_BYTES { return Err("analysis patch exceeds limit".into()); }
+    if encoded.is_empty() || encoded.len() as u64 > protocol::ANALYSIS_PATCH_BYTES {
+        return Err("analysis patch exceeds limit".into());
+    }
     let restored = patch::BytePatch::from_bytes(&encoded)?.apply(&base)?;
-    if restored != target { return Err("analysis patch did not restore the target".into()); }
-    let reply = protocol::AnalysisPatchReply { version: 1, pair: pair.clone(), format: patch.format,
-        patch: protocol::AnalysisFile { sha256: format!("{:x}", sha2::Sha256::digest(&encoded)), bytes: encoded.len() as u64 },
-        restored_sha256: format!("{:x}", sha2::Sha256::digest(&restored)), edit_count: patch.edits.len() as u64 };
+    if restored != target {
+        return Err("analysis patch did not restore the target".into());
+    }
+    let reply = protocol::AnalysisPatchReply {
+        version: 1,
+        pair: pair.clone(),
+        format: patch.format,
+        patch: protocol::AnalysisFile {
+            sha256: format!("{:x}", sha2::Sha256::digest(&encoded)),
+            bytes: encoded.len() as u64,
+        },
+        restored_sha256: format!("{:x}", sha2::Sha256::digest(&restored)),
+        edit_count: patch.edits.len() as u64,
+    };
     reply.validate_for(&pair)?;
     output::write_export_file(Path::new(output_path), &encoded)?;
     serde_json::to_string(&reply).map_err(|e| e.to_string())

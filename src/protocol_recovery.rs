@@ -166,7 +166,9 @@ pub enum RecoveryState {
         #[serde(deserialize_with = "present_option")]
         record: Option<RetentionRecord>,
     },
-    Pull { status: PullMutationStatus },
+    Pull {
+        status: PullMutationStatus,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -201,7 +203,9 @@ impl OperationRecoveryReply {
         match (&self.state, &request.original.request.operation) {
             (RecoveryState::Pull { status }, Operation::PullMutation { .. }) => {
                 status.validate_scope(&request.original)?;
-                if self.action == RecoveryAuditAction::Close && matches!(status.state, PullMutationState::Unobserved) {
+                if self.action == RecoveryAuditAction::Close
+                    && matches!(status.state, PullMutationState::Unobserved)
+                {
                     return Err("recovery close did not establish a terminal pull operation".into());
                 }
             }

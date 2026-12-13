@@ -1060,7 +1060,16 @@ impl Repository {
         check: impl FnOnce(&[u8], &[Option<String>]) -> RepositoryResult<Vec<Option<String>>>,
         before_commit: impl FnOnce(&[Option<String>]) -> RepositoryResult<()>,
     ) -> Result<Vec<Option<String>>, ReceiveError> {
-        self.receive_batch_mode(bytes, updates, false, dry_run, scope, None, check, before_commit)
+        self.receive_batch_mode(
+            bytes,
+            updates,
+            false,
+            dry_run,
+            scope,
+            None,
+            check,
+            before_commit,
+        )
     }
 
     #[allow(clippy::too_many_arguments)] // Distinct authorization and publication hooks share one transaction.
@@ -1208,7 +1217,10 @@ impl Repository {
                 unix_seconds: reflog_timestamp()?,
                 version: 3,
                 message: match merge_operation {
-                    Some(id) => { require_id(id)?; format!("pr-merge-{id}") },
+                    Some(id) => {
+                        require_id(id)?;
+                        format!("pr-merge-{id}")
+                    }
                     None => if atomic { "receive-atomic" } else { "receive" }.into(),
                 },
                 head: None,

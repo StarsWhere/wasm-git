@@ -248,10 +248,21 @@ pub(super) fn publish(
     options: &[String],
     scope: Option<&crate::repository::ScopedExecution>,
 ) -> Result<(), ReceiveError> {
-    publish_named(settings,name,repo,bytes,updates,options,scope,None,None)
+    publish_named(
+        settings, name, repo, bytes, updates, options, scope, None, None,
+    )
 }
-pub(super) fn publish_named(settings:&Settings,name:&str,repo:&Repository,bytes:&[u8],updates:&[RefUpdate],options:&[String],
-    scope:Option<&crate::repository::ScopedExecution>,merge_operation:Option<&str>, merge:Option<(&crate::pull::PullRecord,crate::pull::MergeMethod)>) -> Result<(),ReceiveError> {
+pub(super) fn publish_named(
+    settings: &Settings,
+    name: &str,
+    repo: &Repository,
+    bytes: &[u8],
+    updates: &[RefUpdate],
+    options: &[String],
+    scope: Option<&crate::repository::ScopedExecution>,
+    merge_operation: Option<&str>,
+    merge: Option<(&crate::pull::PullRecord, crate::pull::MergeMethod)>,
+) -> Result<(), ReceiveError> {
     let transaction = format!(
         "{}-{}-{}",
         crate::platform_fs::process_id(),
@@ -308,7 +319,9 @@ pub(super) fn publish_named(settings:&Settings,name:&str,repo:&Repository,bytes:
             Ok(())
         },
         || {
-            if let Some((pull,method))=merge { pulls::approve(settings,name,pull,method)?; }
+            if let Some((pull, method)) = merge {
+                pulls::approve(settings, name, pull, method)?;
+            }
             authorize_updates(settings, name, updates, &vec![None; updates.len()])
         },
     );

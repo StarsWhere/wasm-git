@@ -457,11 +457,33 @@ fn protected_tags_reject_an_authorized_force_update() {
     let policy = json!({"version":3,"principals":[{"name":"alice","token_sha256":format!("{:x}",Sha256::digest(b"alice")),
         "grants":[{"repository":"project","read":true,"write":["refs/tags/*"],"force":true,"create":false}]}]});
     let server = Server::start_with_policy(&t.0, Some(rules), policy, &[]);
-    let protected = server.rpc("alice", Operation::UpdateRef { namespace: RefNamespace::Tag, name: "stable".into(),
-        expected: Some(base.clone()), new: None, force: true }, &[]).0;
+    let protected = server
+        .rpc(
+            "alice",
+            Operation::UpdateRef {
+                namespace: RefNamespace::Tag,
+                name: "stable".into(),
+                expected: Some(base.clone()),
+                new: None,
+                force: true,
+            },
+            &[],
+        )
+        .0;
     assert!(!protected.ok);
-    let allowed = server.rpc("alice", Operation::UpdateRef { namespace: RefNamespace::Tag, name: "test".into(),
-        expected: None, new: Some(base.clone()), force: false }, &[]).0;
+    let allowed = server
+        .rpc(
+            "alice",
+            Operation::UpdateRef {
+                namespace: RefNamespace::Tag,
+                name: "test".into(),
+                expected: None,
+                new: Some(base.clone()),
+                force: false,
+            },
+            &[],
+        )
+        .0;
     assert!(allowed.ok, "{:?}", allowed.error);
     assert_eq!(repo.state().unwrap().tags.get("stable"), Some(&base));
 }

@@ -1465,7 +1465,9 @@ pub(super) fn credential_issue_audited(
             // The exclusive root gate spans both stores. A failure after this
             // initialization still leaves every pre-upgrade credential stale.
             super::super::hosting_store::initialize_check_cutoffs(
-                root, &original.request.repository, audit_high_water(&tx)?,
+                root,
+                &original.request.repository,
+                audit_high_water(&tx)?,
             )?;
         }
         let attribution = AuditAttribution::Recorded {
@@ -2252,30 +2254,53 @@ mod tests {
         use crate::pull::{CheckState, MergeMethod};
         let root = Temp::new();
         let operator = audit_operator("unix:uid:1000");
-        set_audited(&root.0, &update("f".repeat(64), 0, policy_with_principals()), &operator).unwrap();
+        set_audited(
+            &root.0,
+            &update("f".repeat(64), 0, policy_with_principals()),
+            &operator,
+        )
+        .unwrap();
         let issue = |index| {
             let mut request = audit_original(index);
-            request.request.operation = Operation::PullMutation { mutation: PullMutation {
-                version: 1, operation_id: request.operation_id.clone(),
-                command: PullMutationCommand::Check {
-                    number: 1, revision: 1, base: "b".repeat(64), head: "c".repeat(64),
-                    context: "build".into(), state: CheckState::Success, description: String::new(),
+            request.request.operation = Operation::PullMutation {
+                mutation: PullMutation {
+                    version: 1,
+                    operation_id: request.operation_id.clone(),
+                    command: PullMutationCommand::Check {
+                        number: 1,
+                        revision: 1,
+                        base: "b".repeat(64),
+                        head: "c".repeat(64),
+                        context: "build".into(),
+                        state: CheckState::Success,
+                        description: String::new(),
+                    },
                 },
-            }};
+            };
             credential_issue_audited(&root.0, &request, &operator).unwrap()
         };
         let old = issue(1);
         // An existing holder has binary settings but no cutoff table.
         let db = Connection::open(root.0.join(".wasm-git-hosting.sqlite3")).unwrap();
-        db.execute_batch("CREATE TABLE repository_settings(repository TEXT PRIMARY KEY, value BLOB NOT NULL)").unwrap();
+        db.execute_batch(
+            "CREATE TABLE repository_settings(repository TEXT PRIMARY KEY, value BLOB NOT NULL)",
+        )
+        .unwrap();
         let settings = HostingSettings {
-            revision: 1, rules: vec![HostingRule {
-                reference: "refs/heads/release/*".into(), required_reviews: 0,
+            revision: 1,
+            rules: vec![HostingRule {
+                reference: "refs/heads/release/*".into(),
+                required_reviews: 0,
                 check_issuers: BTreeMap::from([("build".into(), vec!["alice".into()])]),
                 methods: vec![MergeMethod::FastForward],
-            }], ..Default::default()
+            }],
+            ..Default::default()
         };
-        db.execute("INSERT INTO repository_settings VALUES('project',?1)", [crate::binary::encode(&settings).unwrap()]).unwrap();
+        db.execute(
+            "INSERT INTO repository_settings VALUES('project',?1)",
+            [crate::binary::encode(&settings).unwrap()],
+        )
+        .unwrap();
         drop(db);
         let cutoff = |reference| super::super::check_cutoff(&root.0, "project", reference);
         assert_eq!(cutoff("refs/heads/main").unwrap(), 0);
@@ -2287,9 +2312,17 @@ mod tests {
         issue(3);
         let boundary = cutoff("refs/heads/release/v1").unwrap();
         assert_eq!(boundary, before);
-        let accepted = |receipt: &OperationCredentialReceipt| check_issued_after(
-            &root.0, "project", "alice", &receipt.operation_id, &receipt.request_sha256, boundary,
-        ).unwrap();
+        let accepted = |receipt: &OperationCredentialReceipt| {
+            check_issued_after(
+                &root.0,
+                "project",
+                "alice",
+                &receipt.operation_id,
+                &receipt.request_sha256,
+                boundary,
+            )
+            .unwrap()
+        };
         assert!(!accepted(&old));
         assert!(accepted(&fresh));
     }

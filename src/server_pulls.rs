@@ -45,13 +45,27 @@ fn matches(pattern: &str, value: &str) -> bool {
         .map_or(pattern == value, |p| value.starts_with(p))
 }
 impl Protection {
-    pub(super) fn with_hosted(global: Option<&Self>, repository: &str, rules: Vec<protocol::HostingRule>) -> Result<Self,String> {
-        let mut result = global.cloned().unwrap_or(Self { version: 1, rules: Vec::new() });
+    pub(super) fn with_hosted(
+        global: Option<&Self>,
+        repository: &str,
+        rules: Vec<protocol::HostingRule>,
+    ) -> Result<Self, String> {
+        let mut result = global.cloned().unwrap_or(Self {
+            version: 1,
+            rules: Vec::new(),
+        });
         for rule in rules {
-            result.rules.push(Rule { repository: repository.into(), branches: vec![rule.reference], required_reviews: rule.required_reviews,
-                required_checks: rule.check_issuers.keys().cloned().collect(), check_issuers: rule.check_issuers, methods: rule.methods });
+            result.rules.push(Rule {
+                repository: repository.into(),
+                branches: vec![rule.reference],
+                required_reviews: rule.required_reviews,
+                required_checks: rule.check_issuers.keys().cloned().collect(),
+                check_issuers: rule.check_issuers,
+                methods: rule.methods,
+            });
         }
-        result.validate()?; Ok(result)
+        result.validate()?;
+        Ok(result)
     }
     fn validate(&self) -> Result<(), String> {
         if self.version != 1 || self.rules.len() > 4096 {
@@ -179,21 +193,32 @@ fn owner_or_writer(settings: &Settings, repo: &str, p: &PullRecord) -> Result<()
         can_write(settings, &settings.actor, repo, &p.base_branch)
     }
 }
-fn check_issuer(settings: &Settings, name: &str, p: &PullRecord, context: &str) -> Result<(), String> {
+fn check_issuer(
+    settings: &Settings,
+    name: &str,
+    p: &PullRecord,
+    context: &str,
+) -> Result<(), String> {
     can_write(settings, &settings.actor, name, &p.base_branch)?;
     let reference = format!("refs/heads/{}", p.base_branch);
     let mut authorized = false;
     if let Some(protection) = &settings.protection {
         for rule in protection.rules(name, &reference) {
             if rule.required_checks.iter().any(|value| value == context) {
-                if !rule.check_issuers.get(context).is_some_and(|allowed| allowed.contains(&settings.actor)) {
+                if !rule
+                    .check_issuers
+                    .get(context)
+                    .is_some_and(|allowed| allowed.contains(&settings.actor))
+                {
                     return Err("principal is not an allowed issuer for this check".into());
                 }
                 authorized = true;
             }
         }
     }
-    if !authorized { return Err("principal is not an allowed issuer for this check".into()); }
+    if !authorized {
+        return Err("principal is not an allowed issuer for this check".into());
+    }
     Ok(())
 }
 fn source(
@@ -292,14 +317,22 @@ pub(super) fn approve(
         for context in &r.required_checks {
             // Every matching rule must accept the same latest result. Revoking
             // its issuer must never revive an earlier success.
-            let check = current.iter().rposition(|e| {
-                matches!(&e.kind, PullEventKind::Check { context: c, .. } if c == context)
-            });
+            let check = current.iter().rposition(
+                |e| matches!(&e.kind, PullEventKind::Check { context: c, .. } if c == context),
+            );
             let denied = || format!("required check is missing or unsuccessful: {context}");
             let index = check.ok_or_else(denied)?;
             let e = &current[index];
-            if !matches!(e.kind, PullEventKind::Check { state: CheckState::Success, .. })
-                || !r.check_issuers.get(context).is_some_and(|allowed| allowed.contains(&e.actor))
+            if !matches!(
+                e.kind,
+                PullEventKind::Check {
+                    state: CheckState::Success,
+                    ..
+                }
+            ) || !r
+                .check_issuers
+                .get(context)
+                .is_some_and(|allowed| allowed.contains(&e.actor))
                 || can_write(settings, &e.actor, name, &p.base_branch).is_err()
             {
                 return Err(denied());
@@ -307,13 +340,21 @@ pub(super) fn approve(
             // Strict mutations persist their receipt immediately after the public event.
             // An old result never becomes current merely because its rule was restored.
             if cutoff != 0 {
-                let Some(PullEventKind::MutationApplied { operation_id, request_sha256, .. }) =
-                    current.get(index + 1).map(|event| &event.kind)
+                let Some(PullEventKind::MutationApplied {
+                    operation_id,
+                    request_sha256,
+                    ..
+                }) = current.get(index + 1).map(|event| &event.kind)
                 else {
                     return Err(denied());
                 };
                 if !policy::check_issued_after(
-                    &settings.root, name, &e.actor, operation_id, request_sha256, cutoff,
+                    &settings.root,
+                    name,
+                    &e.actor,
+                    operation_id,
+                    request_sha256,
+                    cutoff,
                 )? {
                     return Err(denied());
                 }
@@ -334,9 +375,15 @@ pub(super) fn run(
     repo: &Repository,
     command: PullCommand,
 ) -> Result<PullReply, String> {
-    run_with_scope(settings,name,repo,command,None)
+    run_with_scope(settings, name, repo, command, None)
 }
-fn run_with_scope(settings:&Settings,name:&str,repo:&Repository,command:PullCommand,scope:Option<&crate::repository::PullOperationScope>) -> Result<PullReply,String> {
+fn run_with_scope(
+    settings: &Settings,
+    name: &str,
+    repo: &Repository,
+    command: PullCommand,
+    scope: Option<&crate::repository::PullOperationScope>,
+) -> Result<PullReply, String> {
     if command.mutates() && !settings.write {
         return Err("server is read-only".into());
     }
@@ -442,8 +489,17 @@ fn run_with_scope(settings:&Settings,name:&str,repo:&Repository,command:PullComm
                 new: Some(prepared.merge.as_ref().unwrap().commit.clone()),
                 force: false,
             }];
-            if let Err(error) = receive::publish_named(settings, name, repo, &bundle, &updates, &[], None, scope.map(|s| s.operation_id.as_str()),Some((&prepared,method)))
-            {
+            if let Err(error) = receive::publish_named(
+                settings,
+                name,
+                repo,
+                &bundle,
+                &updates,
+                &[],
+                None,
+                scope.map(|s| s.operation_id.as_str()),
+                Some((&prepared, method)),
+            ) {
                 if error.publication_unknown {
                     return Err(format!(
                         "pull merge publication outcome is unknown: {}; use pr recover",
@@ -571,8 +627,15 @@ fn run_with_scope(settings:&Settings,name:&str,repo:&Repository,command:PullComm
                             ..
                         } => {
                             check_issuer(settings, name, p, &context)?;
-                            if policy::check_cutoff(&settings.root, name, &format!("refs/heads/{}", p.base_branch))? != 0 {
-                                return Err("this protection requires a credential-bound check".into());
+                            if policy::check_cutoff(
+                                &settings.root,
+                                name,
+                                &format!("refs/heads/{}", p.base_branch),
+                            )? != 0
+                            {
+                                return Err(
+                                    "this protection requires a credential-bound check".into()
+                                );
                             }
                             PullEventKind::Check {
                                 context,

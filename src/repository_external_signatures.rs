@@ -38,13 +38,18 @@ enum ToolFailure {
     Unavailable(AuthorVerificationReason),
     Rejected { stdout: Vec<u8>, stderr: Vec<u8> },
 }
-fn tool_error<E>(_: E) -> ToolFailure { ToolFailure::Unavailable(AuthorVerificationReason::ToolError) }
+fn tool_error<E>(_: E) -> ToolFailure {
+    ToolFailure::Unavailable(AuthorVerificationReason::ToolError)
+}
 
 impl ToolFailure {
     fn message(self) -> String {
         match self {
             Self::Unavailable(reason) => format!("signature tool unavailable: {reason:?}"),
-            Self::Rejected { stderr, .. } => format!("signature tool rejected the operation: {}", String::from_utf8_lossy(&stderr)),
+            Self::Rejected { stderr, .. } => format!(
+                "signature tool rejected the operation: {}",
+                String::from_utf8_lossy(&stderr)
+            ),
         }
     }
 }
@@ -71,7 +76,8 @@ impl Workspace {
         Ok(path)
     }
     fn run(&self, command: Command, input: &[u8]) -> RepositoryResult<Vec<u8>> {
-        self.run_checked(command, input).map_err(ToolFailure::message)
+        self.run_checked(command, input)
+            .map_err(ToolFailure::message)
     }
     fn run_checked(&self, mut command: Command, input: &[u8]) -> Result<Vec<u8>, ToolFailure> {
         let name = unique_name("command");
@@ -95,30 +101,42 @@ impl Workspace {
                     .open(&stderr)
                     .map_err(tool_error)?,
             ));
-        let mut child = command
-            .spawn()
-            .map_err(|e| ToolFailure::Unavailable(if e.kind() == std::io::ErrorKind::NotFound {
+        let mut child = command.spawn().map_err(|e| {
+            ToolFailure::Unavailable(if e.kind() == std::io::ErrorKind::NotFound {
                 AuthorVerificationReason::ToolMissing
-            } else { AuthorVerificationReason::ToolError }))?;
+            } else {
+                AuthorVerificationReason::ToolError
+            })
+        })?;
         let deadline = Instant::now() + Duration::from_secs(30);
         let result = loop {
             let bounded = [&stdout, &stderr]
                 .iter()
                 .all(|p| fs::metadata(p).is_ok_and(|m| m.len() <= LIMIT as u64));
             if !bounded {
-                break Err(ToolFailure::Unavailable(AuthorVerificationReason::ToolError));
+                break Err(ToolFailure::Unavailable(
+                    AuthorVerificationReason::ToolError,
+                ));
             }
             if Instant::now() >= deadline {
-                break Err(ToolFailure::Unavailable(AuthorVerificationReason::ToolTimeout));
+                break Err(ToolFailure::Unavailable(
+                    AuthorVerificationReason::ToolTimeout,
+                ));
             }
             match child.try_wait() {
                 Ok(Some(status)) if status.success() => break Ok(()),
-                Ok(Some(_)) => break Err(ToolFailure::Rejected {
-                    stdout: read_regular(&stdout).map_err(tool_error)?,
-                    stderr: read_regular(&stderr).map_err(tool_error)?,
-                }),
+                Ok(Some(_)) => {
+                    break Err(ToolFailure::Rejected {
+                        stdout: read_regular(&stdout).map_err(tool_error)?,
+                        stderr: read_regular(&stderr).map_err(tool_error)?,
+                    })
+                }
                 Ok(None) => std::thread::sleep(Duration::from_millis(5)),
-                Err(_) => break Err(ToolFailure::Unavailable(AuthorVerificationReason::ToolError)),
+                Err(_) => {
+                    break Err(ToolFailure::Unavailable(
+                        AuthorVerificationReason::ToolError,
+                    ))
+                }
             }
         };
         if result.is_err() {
@@ -128,7 +146,9 @@ impl Workspace {
         result?;
         let bytes = read_regular(&stdout).map_err(tool_error)?;
         if bytes.len() > LIMIT {
-            return Err(ToolFailure::Unavailable(AuthorVerificationReason::ToolError));
+            return Err(ToolFailure::Unavailable(
+                AuthorVerificationReason::ToolError,
+            ));
         }
         Ok(bytes)
     }
@@ -302,8 +322,13 @@ pub(super) fn import_public(format: SignatureFormat, path: &Path) -> RepositoryR
         SignatureFormat::Native => Err("native public keys use the native importer".into()),
     }
 }
-pub(super) fn import_public_bytes(format: SignatureFormat, bytes: &[u8]) -> RepositoryResult<Vec<u8>> {
-    if bytes.is_empty() || bytes.len() > LIMIT { return Err("public key exceeds bounds".into()); }
+pub(super) fn import_public_bytes(
+    format: SignatureFormat,
+    bytes: &[u8],
+) -> RepositoryResult<Vec<u8>> {
+    if bytes.is_empty() || bytes.len() > LIMIT {
+        return Err("public key exceeds bounds".into());
+    }
     let work = Workspace::new()?;
     let path = work.put("input.public", bytes)?;
     import_public(format, &path)
@@ -412,13 +437,18 @@ pub(super) fn verify(
     message: &[u8],
     trusted_public: Option<&[u8]>,
 ) -> RepositoryResult<()> {
-    verify_checked(signature, message, trusted_public).map_err(|reason| format!("author verification failed: {reason:?}"))
+    verify_checked(signature, message, trusted_public)
+        .map_err(|reason| format!("author verification failed: {reason:?}"))
 }
 
 fn key_error(error: String) -> AuthorVerificationReason {
-    if error.contains("ToolMissing") { AuthorVerificationReason::ToolMissing }
-    else if error.contains("ToolTimeout") { AuthorVerificationReason::ToolTimeout }
-    else { AuthorVerificationReason::KeyUnavailable }
+    if error.contains("ToolMissing") {
+        AuthorVerificationReason::ToolMissing
+    } else if error.contains("ToolTimeout") {
+        AuthorVerificationReason::ToolTimeout
+    } else {
+        AuthorVerificationReason::KeyUnavailable
+    }
 }
 
 pub(super) fn verify_checked(
@@ -430,20 +460,28 @@ pub(super) fn verify_checked(
     let envelope = decode(signature).map_err(|_| InvalidSignature)?;
     let public = trusted_public.unwrap_or(&envelope.public);
     if key_id(signature.version, public).map_err(key_error)? != signature.public_key {
-        return Err(if trusted_public.is_some() { KeyMismatch } else { InvalidSignature });
+        return Err(if trusted_public.is_some() {
+            KeyMismatch
+        } else {
+            InvalidSignature
+        });
     }
     let work = Workspace::new().map_err(|_| ToolError)?;
     match signature.version {
         2 => {
-            let allowed = work.put(
-                "allowed-signers",
-                format!(
-                    "wasm-git-author namespaces=\"{NAMESPACE}\" {}\n",
-                    ssh_public_text(public).map_err(|_| KeyUnavailable)?
+            let allowed = work
+                .put(
+                    "allowed-signers",
+                    format!(
+                        "wasm-git-author namespaces=\"{NAMESPACE}\" {}\n",
+                        ssh_public_text(public).map_err(|_| KeyUnavailable)?
+                    )
+                    .as_bytes(),
                 )
-                .as_bytes(),
-            ).map_err(|_| ToolError)?;
-            let sig = work.put("signature", &armor(&envelope.signature)).map_err(|_| ToolError)?;
+                .map_err(|_| ToolError)?;
+            let sig = work
+                .put("signature", &armor(&envelope.signature))
+                .map_err(|_| ToolError)?;
             let mut command = Command::new("ssh-keygen");
             command
                 .args([
@@ -463,9 +501,14 @@ pub(super) fn verify_checked(
                 Err(ToolFailure::Unavailable(reason)) => Err(reason),
                 Err(ToolFailure::Rejected { stderr, .. }) => {
                     let text = String::from_utf8_lossy(&stderr);
-                    if text.contains("incorrect signature") || text.contains("Could not verify signature") || text.contains("Signature verification failed") {
+                    if text.contains("incorrect signature")
+                        || text.contains("Could not verify signature")
+                        || text.contains("Signature verification failed")
+                    {
                         Err(InvalidSignature)
-                    } else { Err(ToolError) }
+                    } else {
+                        Err(ToolError)
+                    }
                 }
             }
         }
@@ -479,7 +522,9 @@ pub(super) fn verify_checked(
                 Err(ToolFailure::Unavailable(reason)) => return Err(reason),
                 Err(ToolFailure::Rejected { .. }) => return Err(KeyUnavailable),
             }
-            let sig = work.put("signature.pgp", &envelope.signature).map_err(|_| ToolError)?;
+            let sig = work
+                .put("signature.pgp", &envelope.signature)
+                .map_err(|_| ToolError)?;
             let data = work.put("message", message).map_err(|_| ToolError)?;
             let mut command = work.gpg();
             command
@@ -514,7 +559,9 @@ pub(super) fn verify_checked(
                     _ => (),
                 }
             }
-            if !success || valid != 1 { return Err(ToolError); }
+            if !success || valid != 1 {
+                return Err(ToolError);
+            }
             Ok(())
         }
         _ => Err(KeyUnavailable),

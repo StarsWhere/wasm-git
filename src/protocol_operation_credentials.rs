@@ -134,8 +134,12 @@ impl OperationCredentialRequest {
             }
         }
         if let Operation::PullMutation { mutation } = &self.request.operation {
-            if self.operation_id != mutation.operation_id || self.payload_sha256 != format!("{:x}", Sha256::digest([])) {
-                return Err("pull issuance must bind its original operation and empty payload".into());
+            if self.operation_id != mutation.operation_id
+                || self.payload_sha256 != format!("{:x}", Sha256::digest([]))
+            {
+                return Err(
+                    "pull issuance must bind its original operation and empty payload".into(),
+                );
             }
         }
         let receipt = OperationCredentialReceipt {

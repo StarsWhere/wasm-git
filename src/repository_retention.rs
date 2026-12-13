@@ -201,7 +201,15 @@ impl Repository {
         let store = self.retention_store()?;
         let mut retained = false;
         for bucket in [Bucket::Active, Bucket::Pinned] {
-            store.for_each(bucket, validate_retention_record, compare_retention_records, |_, _| { retained = true; Ok(()) })?;
+            store.for_each(
+                bucket,
+                validate_retention_record,
+                compare_retention_records,
+                |_, _| {
+                    retained = true;
+                    Ok(())
+                },
+            )?;
         }
         Ok(!retained && !self.pending_pull_merge()?)
     }

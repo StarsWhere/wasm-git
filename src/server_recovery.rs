@@ -30,15 +30,27 @@ fn observed<T: serde::Serialize>(value: &T) -> Result<AuditEvidenceObservation, 
     })
 }
 
-fn pull_scope(actor: &str, request: &Request, mutation: &protocol::PullMutation) -> Result<crate::repository::PullOperationScope, String> {
+fn pull_scope(
+    actor: &str,
+    request: &Request,
+    mutation: &protocol::PullMutation,
+) -> Result<crate::repository::PullOperationScope, String> {
     mutation.validate()?;
-    Ok(crate::repository::PullOperationScope { operation_id: mutation.operation_id.clone(),
+    Ok(crate::repository::PullOperationScope {
+        operation_id: mutation.operation_id.clone(),
         request_sha256: request.credential_digest(&format!("{:x}", Sha256::digest([])))?,
-        actor: actor.into(), repository: request.repository.clone() })
+        actor: actor.into(),
+        repository: request.repository.clone(),
+    })
 }
-fn pull_evidence(status: &protocol::PullMutationStatus) -> Result<AuditEvidenceObservation, String> {
-    if matches!(status.state, protocol::PullMutationState::Unobserved) { Ok(AuditEvidenceObservation::Unobserved) }
-    else { observed(status) }
+fn pull_evidence(
+    status: &protocol::PullMutationStatus,
+) -> Result<AuditEvidenceObservation, String> {
+    if matches!(status.state, protocol::PullMutationState::Unobserved) {
+        Ok(AuditEvidenceObservation::Unobserved)
+    } else {
+        observed(status)
+    }
 }
 
 fn chunk_evidence(
@@ -124,7 +136,8 @@ pub(super) fn observe_native(
 ) -> Result<AuditEvidenceObservation, String> {
     match &request.operation {
         Operation::PullMutation { mutation } => {
-            let status = repository.pull_operation_status(gate, &pull_scope(actor, request, mutation)?)?;
+            let status =
+                repository.pull_operation_status(gate, &pull_scope(actor, request, mutation)?)?;
             pull_evidence(&status)
         }
         Operation::UploadChunk { chunk } => {
@@ -251,12 +264,16 @@ fn native_state(
     let gate = repository.service_lock(TIMEOUT)?;
     if let Operation::PullMutation { mutation } = &original.request.operation {
         let scope = pull_scope(actor, &original.request, mutation)?;
-        if let protocol::PullMutationCommand::Merge {number,..} = &mutation.command { repository.reconcile_hosted_merge(&gate,&scope,*number)?; }
+        if let protocol::PullMutationCommand::Merge { number, .. } = &mutation.command {
+            repository.reconcile_hosted_merge(&gate, &scope, *number)?;
+        }
         let number = mutation.command.number();
         let status = if request.action == RecoveryAuditAction::Close {
             admin_identity::authorize_recovery_root(root)?;
             repository.close_pull_operation(&gate, &scope, number)?
-        } else { repository.pull_operation_status(&gate, &scope)? };
+        } else {
+            repository.pull_operation_status(&gate, &scope)?
+        };
         status.validate_scope(original)?;
         let evidence = pull_evidence(&status)?;
         return Ok((RecoveryState::Pull { status }, evidence));

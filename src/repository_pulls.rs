@@ -60,21 +60,45 @@ fn validate(p: &PullRecord) -> RepositoryResult<()> {
                 text(context, 128, false)?;
                 text(description, 4096, true)?;
             }
-            PullEventKind::MutationApplied { operation_id, request_sha256, revision } => {
+            PullEventKind::MutationApplied {
+                operation_id,
+                request_sha256,
+                revision,
+            } => {
                 require_id(operation_id)?;
                 require_id(request_sha256)?;
-                if *revision == 0 || *revision > p.version || !operations.insert(operation_id)
-                    || index == 0 || p.events[index - 1].actor != e.actor
-                    || p.events[index - 1].base != e.base || p.events[index - 1].head != e.head
-                    || matches!(p.events[index - 1].kind, PullEventKind::MutationApplied { .. }) {
+                if *revision == 0
+                    || *revision > p.version
+                    || !operations.insert(operation_id)
+                    || index == 0
+                    || p.events[index - 1].actor != e.actor
+                    || p.events[index - 1].base != e.base
+                    || p.events[index - 1].head != e.head
+                    || matches!(
+                        p.events[index - 1].kind,
+                        PullEventKind::MutationApplied { .. }
+                    )
+                {
                     return Err("invalid pull mutation receipt".into());
                 }
             }
-            PullEventKind::SharedCapture { source_repository, target_repository } => {
-                crate::protocol::repository_name(source_repository)?; crate::protocol::repository_name(target_repository)?;
-                if source_repository != &p.source_repository || source_repository == target_repository || index == 0 ||
-                    p.events[index-1].actor != e.actor || p.events[index-1].base != e.base || p.events[index-1].head != e.head ||
-                    !matches!(p.events[index-1].kind, PullEventKind::Created { .. } | PullEventKind::Refreshed { .. }) {
+            PullEventKind::SharedCapture {
+                source_repository,
+                target_repository,
+            } => {
+                crate::protocol::repository_name(source_repository)?;
+                crate::protocol::repository_name(target_repository)?;
+                if source_repository != &p.source_repository
+                    || source_repository == target_repository
+                    || index == 0
+                    || p.events[index - 1].actor != e.actor
+                    || p.events[index - 1].base != e.base
+                    || p.events[index - 1].head != e.head
+                    || !matches!(
+                        p.events[index - 1].kind,
+                        PullEventKind::Created { .. } | PullEventKind::Refreshed { .. }
+                    )
+                {
                     return Err("invalid shared capture proof".into());
                 }
             }
@@ -192,7 +216,11 @@ impl Repository {
     pub(super) fn save_pull(&self, p: &PullRecord) -> RepositoryResult<()> {
         self.save_pull_checked(p, || Ok(()))
     }
-    fn save_pull_checked(&self, p: &PullRecord, before_publish: impl FnOnce() -> RepositoryResult<()>) -> RepositoryResult<()> {
+    fn save_pull_checked(
+        &self,
+        p: &PullRecord,
+        before_publish: impl FnOnce() -> RepositoryResult<()>,
+    ) -> RepositoryResult<()> {
         validate(p)?;
         let data = crate::binary::encode(p)?;
         if data.len() > MAX_RECORD {
@@ -282,7 +310,11 @@ impl Repository {
         }
         Ok((records, next))
     }
-    pub(crate) fn same_repository_pull(&self, repository: &str, number: u64) -> RepositoryResult<PullRecord> {
+    pub(crate) fn same_repository_pull(
+        &self,
+        repository: &str,
+        number: u64,
+    ) -> RepositoryResult<PullRecord> {
         crate::protocol::repository_name(repository)?;
         let p = self.pull(number)?;
         if !super::shared_pulls::captured_for_target(&p, repository) {
@@ -290,15 +322,26 @@ impl Repository {
         }
         Ok(p)
     }
-    pub(crate) fn visible_pull_commit(&self, repository: &str, commit: &str) -> RepositoryResult<bool> {
+    pub(crate) fn visible_pull_commit(
+        &self,
+        repository: &str,
+        commit: &str,
+    ) -> RepositoryResult<bool> {
         crate::protocol::repository_name(repository)?;
         require_id(commit)?;
         let _lock = self.lock()?;
         let ids = self.pull_ids()?;
-        if ids.len() > 10_000 { return Err("pull visibility scan exceeds bound".into()); }
+        if ids.len() > 10_000 {
+            return Err("pull visibility scan exceeds bound".into());
+        }
         for id in ids {
             let pull = self.read_pull(id)?;
-            if super::shared_pulls::captured_for_target(&pull, repository) && pull.revisions.iter().any(|revision| revision.head == commit || revision.base == commit) {
+            if super::shared_pulls::captured_for_target(&pull, repository)
+                && pull
+                    .revisions
+                    .iter()
+                    .any(|revision| revision.head == commit || revision.base == commit)
+            {
                 self.read_commit_id(commit)?;
                 return Ok(true);
             }
@@ -306,46 +349,99 @@ impl Repository {
         Ok(false)
     }
     /// Capture refs, program objects and native discussions under one repository lock.
-    pub(crate) fn preview_hosted_merge(&self, p:&PullRecord, revision:u64, head:&str, base:&str) -> RepositoryResult<(bool,bool,Vec<String>)> {
-        let _lock=self.lock()?;
-        let current=self.read_pull(p.number)?;
-        check_version(&current,revision)?;
-        if current.base!=base || current.head!=head || current.source_repository!=p.source_repository {return Err("merge capture changed".into());}
-        let snapshot=self.snapshot()?; complete(&snapshot)?;
-        let moved=snapshot.manifest.refs.get(&current.base_branch)!=Some(&current.base);
-        let ff=is_ancestor(base,head,&snapshot.objects)?;
-        if moved || ff {return Ok((ff,moved,vec![]));}
-        let ancestor=unique_merge_base(base,head,&snapshot.objects)?;
-        let conflicts=if [&ancestor[..],base,head].iter().any(|oid|matches!(snapshot.objects.get(*oid),Some(Object::Commit(c)) if c.format==2)) {
-            merge_file_trees(&snapshot,&ancestor,base,head)?.reports.into_iter().filter(|r|r.status=="conflict").map(|r|r.path).collect()
-        } else if crate::merge::merge(snapshot_wasm(&snapshot,&ancestor)?,snapshot_wasm(&snapshot,base)?,snapshot_wasm(&snapshot,head)?)?.status!="clean" {
+    pub(crate) fn preview_hosted_merge(
+        &self,
+        p: &PullRecord,
+        revision: u64,
+        head: &str,
+        base: &str,
+    ) -> RepositoryResult<(bool, bool, Vec<String>)> {
+        let _lock = self.lock()?;
+        let current = self.read_pull(p.number)?;
+        check_version(&current, revision)?;
+        if current.base != base
+            || current.head != head
+            || current.source_repository != p.source_repository
+        {
+            return Err("merge capture changed".into());
+        }
+        let snapshot = self.snapshot()?;
+        complete(&snapshot)?;
+        let moved = snapshot.manifest.refs.get(&current.base_branch) != Some(&current.base);
+        let ff = is_ancestor(base, head, &snapshot.objects)?;
+        if moved || ff {
+            return Ok((ff, moved, vec![]));
+        }
+        let ancestor = unique_merge_base(base, head, &snapshot.objects)?;
+        let conflicts = if [&ancestor[..], base, head]
+            .iter()
+            .any(|oid| matches!(snapshot.objects.get(*oid),Some(Object::Commit(c)) if c.format==2))
+        {
+            merge_file_trees(&snapshot, &ancestor, base, head)?
+                .reports
+                .into_iter()
+                .filter(|r| r.status == "conflict")
+                .map(|r| r.path)
+                .collect()
+        } else if crate::merge::merge(
+            snapshot_wasm(&snapshot, &ancestor)?,
+            snapshot_wasm(&snapshot, base)?,
+            snapshot_wasm(&snapshot, head)?,
+        )?
+        .status
+            != "clean"
+        {
             vec![String::new()]
-        } else {Vec::new()};
-        Ok((ff,moved,conflicts))
+        } else {
+            Vec::new()
+        };
+        Ok((ff, moved, conflicts))
     }
-    pub(crate) fn collaboration_archive(&self, repository: &str, evidence: &[u8]) -> RepositoryResult<Vec<u8>> {
+    pub(crate) fn collaboration_archive(
+        &self,
+        repository: &str,
+        evidence: &[u8],
+    ) -> RepositoryResult<Vec<u8>> {
         crate::protocol::repository_name(repository)?;
         let _lock = self.lock()?;
         let mut snapshot = self.snapshot()?;
         complete(&snapshot)?;
         let mut files = BTreeMap::new();
         let mut size = 0usize;
-        let mut roots: BTreeSet<_> = snapshot.manifest.refs.values().chain(snapshot.manifest.tags.values()).cloned().collect();
-        if valid_id(&snapshot.manifest.head) { roots.insert(snapshot.manifest.head.clone()); }
+        let mut roots: BTreeSet<_> = snapshot
+            .manifest
+            .refs
+            .values()
+            .chain(snapshot.manifest.tags.values())
+            .cloned()
+            .collect();
+        if valid_id(&snapshot.manifest.head) {
+            roots.insert(snapshot.manifest.head.clone());
+        }
         let ids = self.pull_ids()?;
-        if ids.len() > 10_000 { return Err("collaboration archive exceeds pull limit".into()); }
+        if ids.len() > 10_000 {
+            return Err("collaboration archive exceeds pull limit".into());
+        }
         for &id in &ids {
             let p = self.read_pull(id)?;
             if !super::shared_pulls::captured_for_target(&p, repository) {
-                return Err("collaboration archive requires captured source sharing authorization".into());
+                return Err(
+                    "collaboration archive requires captured source sharing authorization".into(),
+                );
             }
-            for revision in &p.revisions { roots.extend([revision.base.clone(), revision.head.clone()]); }
+            for revision in &p.revisions {
+                roots.extend([revision.base.clone(), revision.head.clone()]);
+            }
             if let Some(m) = &p.merge {
-                if p.state == PullState::Merged || snapshot.objects.contains_key(&m.commit) { roots.insert(m.commit.clone()); }
+                if p.state == PullState::Merged || snapshot.objects.contains_key(&m.commit) {
+                    roots.insert(m.commit.clone());
+                }
             }
             let data = serde_json::to_vec(&p).map_err(|error| error.to_string())?;
             size = size.saturating_add(data.len() + 1024);
-            if size > 256 * 1024 * 1024 { return Err("collaboration archive exceeds transfer limit".into()); }
+            if size > 256 * 1024 * 1024 {
+                return Err("collaboration archive exceeds transfer limit".into());
+            }
             files.insert(format!("pulls/{id}.json"), data);
         }
         let published = reachable_from_roots(roots, &snapshot.objects)?;
@@ -354,33 +450,48 @@ impl Repository {
         let mut observations = BTreeMap::new();
         if !evidence.is_empty() {
             crate::protocol::validate_node_safe_json(evidence)?;
-            let reports:Vec<serde_json::Value>=serde_json::from_slice(evidence).map_err(|e|e.to_string())?;
+            let reports: Vec<serde_json::Value> =
+                serde_json::from_slice(evidence).map_err(|e| e.to_string())?;
             for report in reports {
-                let id=report.get("commit").and_then(|v|v.as_str()).ok_or("missing commit in author observation")?.to_owned();
+                let id = report
+                    .get("commit")
+                    .and_then(|v| v.as_str())
+                    .ok_or("missing commit in author observation")?
+                    .to_owned();
                 require_id(&id)?;
-                if matches!(snapshot.objects.get(&id),Some(Object::Commit(_))) && observations.insert(id,report).is_some() {
+                if matches!(snapshot.objects.get(&id), Some(Object::Commit(_)))
+                    && observations.insert(id, report).is_some()
+                {
                     return Err("duplicate commit observation".into());
                 }
             }
         }
-        let mut signatures=BTreeMap::new();
-        for (id,object) in &snapshot.objects {
-            if let Object::Commit(commit)=object {
-                let value=serde_json::json!({"signed":commit.signature.is_some(),"recorded_verification":observations.remove(id)});
-                signatures.insert(id,value);
+        let mut signatures = BTreeMap::new();
+        for (id, object) in &snapshot.objects {
+            if let Object::Commit(commit) = object {
+                let value = serde_json::json!({"signed":commit.signature.is_some(),"recorded_verification":observations.remove(id)});
+                signatures.insert(id, value);
             }
         }
-        let author_index=serde_json::to_vec(&serde_json::json!({"version":1,"commits":signatures})).map_err(|e|e.to_string())?;
-        size=size.saturating_add(author_index.len()+1024);
-        files.insert("author-observations.json".into(),author_index);
+        let author_index =
+            serde_json::to_vec(&serde_json::json!({"version":1,"commits":signatures}))
+                .map_err(|e| e.to_string())?;
+        size = size.saturating_add(author_index.len() + 1024);
+        files.insert("author-observations.json".into(), author_index);
         let bundle = encode_bundle(&snapshot)?;
         use sha2::{Digest, Sha256};
         let manifest = serde_json::to_vec(&serde_json::json!({
             "format": "wasm-git-collaboration", "version": 1, "repository": repository,
             "refs": manifest_state(&snapshot.manifest), "pulls": ids,
             "program": { "path": "program.wgb", "sha256": format!("{:x}", Sha256::digest(&bundle)) }
-        })).map_err(|error| error.to_string())?;
-        if size.saturating_add(manifest.len()).saturating_add(bundle.len()).saturating_add(3072) > 256 * 1024 * 1024 {
+        }))
+        .map_err(|error| error.to_string())?;
+        if size
+            .saturating_add(manifest.len())
+            .saturating_add(bundle.len())
+            .saturating_add(3072)
+            > 256 * 1024 * 1024
+        {
             return Err("collaboration archive exceeds transfer limit".into());
         }
         files.insert("manifest.json".into(), manifest);
@@ -423,20 +534,41 @@ impl Repository {
     pub fn create_pull(&self, p: PullRecord, bundle: &[u8]) -> RepositoryResult<PullRecord> {
         self.create_pull_checked(p, bundle, None, || Ok(()))
     }
-    pub(crate) fn create_pull_scoped(&self, gate: &ServiceGuard, p: PullRecord, bundle: &[u8],
-        scope: &PullOperationScope, head: &str, base: &str, before_publish: impl FnOnce() -> RepositoryResult<()>) -> RepositoryResult<PullRecord> {
+    pub(crate) fn create_pull_scoped(
+        &self,
+        gate: &ServiceGuard,
+        p: PullRecord,
+        bundle: &[u8],
+        scope: &PullOperationScope,
+        head: &str,
+        base: &str,
+        before_publish: impl FnOnce() -> RepositoryResult<()>,
+    ) -> RepositoryResult<PullRecord> {
         self.pull_operation_guard(gate)?;
         self.create_pull_checked(p, bundle, Some((scope, head, base)), before_publish)
     }
-    fn create_pull_checked(&self, mut p: PullRecord, bundle: &[u8],
-        scoped: Option<(&PullOperationScope, &str, &str)>, before_publish: impl FnOnce() -> RepositoryResult<()>) -> RepositoryResult<PullRecord> {
+    fn create_pull_checked(
+        &self,
+        mut p: PullRecord,
+        bundle: &[u8],
+        scoped: Option<(&PullOperationScope, &str, &str)>,
+        before_publish: impl FnOnce() -> RepositoryResult<()>,
+    ) -> RepositoryResult<PullRecord> {
         let _lock = self.lock()?;
         let mut marker = if let Some((scope, _, _)) = scoped {
-            if p.author != scope.actor { return Err("pull create scope mismatch".into()); }
-            let marker = self.read_pull_marker(scope)?.ok_or("pull operation is not reserved")?;
-            if !marker.create || marker.closed { return Err("pull operation is closed or has a different kind".into()); }
+            if p.author != scope.actor {
+                return Err("pull create scope mismatch".into());
+            }
+            let marker = self
+                .read_pull_marker(scope)?
+                .ok_or("pull operation is not reserved")?;
+            if !marker.create || marker.closed {
+                return Err("pull operation is closed or has a different kind".into());
+            }
             Some(marker)
-        } else { None };
+        } else {
+            None
+        };
         let current = self.snapshot()?;
         complete(&current)?;
         let incoming = network_storage::decode_transfer(bundle, Some(&current))?;
@@ -450,8 +582,16 @@ impl Repository {
             .get(&p.base_branch)
             .ok_or("pull base branch does not exist")?;
         if let Some((scope, expected_head, expected_base)) = scoped {
-            if p.head != expected_head || base != expected_base ||
-                (p.source_repository == scope.repository && current.manifest.refs.get(&p.source_branch).map(String::as_str) != Some(expected_head)) {
+            if p.head != expected_head
+                || base != expected_base
+                || (p.source_repository == scope.repository
+                    && current
+                        .manifest
+                        .refs
+                        .get(&p.source_branch)
+                        .map(String::as_str)
+                        != Some(expected_head))
+            {
                 return Err("pull branches changed before capture".into());
             }
         }
@@ -476,7 +616,9 @@ impl Repository {
             Some(_) => return Err("reserved pull number exceeds counter".into()),
             None => prior.checked_add(1).ok_or("pull request number overflow")?,
         };
-        if p.number > crate::protocol::NODE_SAFE_INTEGER_MAX { return Err("pull request number exceeds bound".into()); }
+        if p.number > crate::protocol::NODE_SAFE_INTEGER_MAX {
+            return Err("pull request number exceeds bound".into());
+        }
         if directory
             .join(format!("{}.bin", p.number))
             .try_exists()
@@ -499,8 +641,14 @@ impl Repository {
             body: p.body.clone(),
         };
         event(&mut p, &actor, kind)?;
-        if let Some((scope, _, _)) = scoped { if p.source_repository != scope.repository { super::shared_pulls::append(&mut p, &actor, &scope.repository)?; } }
-        if let Some((scope, _, _)) = scoped { super::pull_operations::append_receipt(&mut p, scope)?; }
+        if let Some((scope, _, _)) = scoped {
+            if p.source_repository != scope.repository {
+                super::shared_pulls::append(&mut p, &actor, &scope.repository)?;
+            }
+        }
+        if let Some((scope, _, _)) = scoped {
+            super::pull_operations::append_receipt(&mut p, scope)?;
+        }
         validate(&p)?;
         self.install_snapshot_objects(&incoming)?;
         if marker.as_ref().is_none_or(|marker| marker.number.is_none()) {
@@ -525,34 +673,59 @@ impl Repository {
         self.edit_pull_checked(number, version, edit, actor, refresh, None, || Ok(()))
     }
     pub(crate) fn edit_pull_scoped(
-        &self, gate: &ServiceGuard, number: u64, version: u64,
+        &self,
+        gate: &ServiceGuard,
+        number: u64,
+        version: u64,
         edit: impl FnOnce(&mut PullRecord) -> RepositoryResult<PullEventKind>,
-        scope: &PullOperationScope, refresh: Option<(&str, &[u8])>,
-        expected: (&str, &str), next: Option<(&str, &str)>,
+        scope: &PullOperationScope,
+        refresh: Option<(&str, &[u8])>,
+        expected: (&str, &str),
+        next: Option<(&str, &str)>,
         before_publish: impl FnOnce() -> RepositoryResult<()>,
     ) -> RepositoryResult<PullRecord> {
         self.pull_operation_guard(gate)?;
-        self.edit_pull_checked(number, version, edit, &scope.actor, refresh, Some((scope, expected, next)), before_publish)
+        self.edit_pull_checked(
+            number,
+            version,
+            edit,
+            &scope.actor,
+            refresh,
+            Some((scope, expected, next)),
+            before_publish,
+        )
     }
     fn edit_pull_checked(
-        &self, number: u64, version: u64,
+        &self,
+        number: u64,
+        version: u64,
         edit: impl FnOnce(&mut PullRecord) -> RepositoryResult<PullEventKind>,
-        actor: &str, refresh: Option<(&str, &[u8])>,
+        actor: &str,
+        refresh: Option<(&str, &[u8])>,
         scoped: Option<(&PullOperationScope, (&str, &str), Option<(&str, &str)>)>,
         before_publish: impl FnOnce() -> RepositoryResult<()>,
     ) -> RepositoryResult<PullRecord> {
         let _lock = self.lock()?;
         if let Some((scope, _, next)) = scoped {
-            let marker = self.read_pull_marker(scope)?.ok_or("pull operation is not reserved")?;
-            if marker.create || marker.closed || marker.number != Some(number) || actor != scope.actor
-                || next.is_some() != refresh.is_some() {
+            let marker = self
+                .read_pull_marker(scope)?
+                .ok_or("pull operation is not reserved")?;
+            if marker.create
+                || marker.closed
+                || marker.number != Some(number)
+                || actor != scope.actor
+                || next.is_some() != refresh.is_some()
+            {
                 return Err("pull operation is closed or has a different scope".into());
             }
         }
         let mut p = self.read_pull(number)?;
         check_version(&p, version)?;
         if let Some((scope, (head, base), _)) = scoped {
-            if !super::shared_pulls::captured_for_target(&p, &scope.repository) || p.head != head || p.base != base {
+            if !super::shared_pulls::captured_for_target(&p, &scope.repository)
+                || p.head != head
+                || p.base != base
+            {
                 return Err("pull capture changed before mutation".into());
             }
         }
@@ -587,8 +760,16 @@ impl Repository {
                 .get(&p.base_branch)
                 .ok_or("pull base branch was deleted")?;
             if let Some((scope, _, Some((new_head, new_base)))) = scoped {
-                if head != new_head || base != new_base || (p.source_repository == scope.repository &&
-                    current.manifest.refs.get(&p.source_branch).map(String::as_str) != Some(new_head)) {
+                if head != new_head
+                    || base != new_base
+                    || (p.source_repository == scope.repository
+                        && current
+                            .manifest
+                            .refs
+                            .get(&p.source_branch)
+                            .map(String::as_str)
+                            != Some(new_head))
+                {
                     return Err("pull branches changed before refresh".into());
                 }
             }
@@ -601,8 +782,14 @@ impl Repository {
             self.install_snapshot_objects(&incoming)?;
         }
         event(&mut p, actor, kind)?;
-        if let Some((scope, _, _)) = scoped { if refresh.is_some() && p.source_repository != scope.repository { super::shared_pulls::append(&mut p, actor, &scope.repository)?; } }
-        if let Some((scope, _, _)) = scoped { super::pull_operations::append_receipt(&mut p, scope)?; }
+        if let Some((scope, _, _)) = scoped {
+            if refresh.is_some() && p.source_repository != scope.repository {
+                super::shared_pulls::append(&mut p, actor, &scope.repository)?;
+            }
+        }
+        if let Some((scope, _, _)) = scoped {
+            super::pull_operations::append_receipt(&mut p, scope)?;
+        }
         self.save_pull_checked(&p, before_publish)?;
         Ok(p)
     }
@@ -680,10 +867,16 @@ impl Repository {
         options: PullMergeOptions<'_>,
         approve: impl FnOnce(&PullRecord) -> RepositoryResult<()>,
     ) -> RepositoryResult<(PullRecord, Vec<u8>)> {
-        self.prepare_hosted_merge(number,version,options,None,approve)
+        self.prepare_hosted_merge(number, version, options, None, approve)
     }
-    pub(crate) fn prepare_hosted_merge(&self, number:u64, version:u64, options:PullMergeOptions<'_>, scope: Option<&PullOperationScope>,
-        approve:impl FnOnce(&PullRecord)->RepositoryResult<()>) -> RepositoryResult<(PullRecord,Vec<u8>)> {
+    pub(crate) fn prepare_hosted_merge(
+        &self,
+        number: u64,
+        version: u64,
+        options: PullMergeOptions<'_>,
+        scope: Option<&PullOperationScope>,
+        approve: impl FnOnce(&PullRecord) -> RepositoryResult<()>,
+    ) -> RepositoryResult<(PullRecord, Vec<u8>)> {
         let PullMergeOptions {
             method,
             message,
@@ -813,8 +1006,12 @@ impl Repository {
             method,
             after_reflog: outgoing.reflog.last().map_or(0, |e| e.sequence),
         });
-        let started = scope.map_or(PullEventKind::MergeStarted, |s| PullEventKind::HostedMergeStarted {
-            operation_id:s.operation_id.clone(),request_sha256:s.request_sha256.clone() });
+        let started = scope.map_or(PullEventKind::MergeStarted, |s| {
+            PullEventKind::HostedMergeStarted {
+                operation_id: s.operation_id.clone(),
+                request_sha256: s.request_sha256.clone(),
+            }
+        });
         event(&mut p, actor, started)?;
         self.save_pull(&p)?;
         Ok((p, bundle))
@@ -831,13 +1028,18 @@ impl Repository {
         let snapshot = self.snapshot()?;
         let m = p.merge.as_ref().ok_or("missing merge attempt")?;
         let scope = p.events.last().and_then(|event| match &event.kind {
-            PullEventKind::HostedMergeStarted { operation_id, request_sha256 } => Some((operation_id.clone(),request_sha256.clone())),
-            _ => None
+            PullEventKind::HostedMergeStarted {
+                operation_id,
+                request_sha256,
+            } => Some((operation_id.clone(), request_sha256.clone())),
+            _ => None,
         });
-        let operation = scope.as_ref().map(|(id,_)| format!("pr-merge-{id}"));
+        let operation = scope.as_ref().map(|(id, _)| format!("pr-merge-{id}"));
         let published = snapshot.reflog.iter().any(|e| {
             e.sequence > m.after_reflog
-                && operation.as_ref().is_none_or(|operation| &e.operation == operation)
+                && operation
+                    .as_ref()
+                    .is_none_or(|operation| &e.operation == operation)
                 && e.reference == format!("refs/heads/{}", p.base_branch)
                 && e.old.as_ref() == Some(&p.base)
                 && e.new.as_ref() == Some(&m.commit)
@@ -855,17 +1057,33 @@ impl Repository {
         };
         event(&mut p, &actor, kind)?;
         if published {
-            if let Some((operation_id,request_sha256)) = scope {
-                p.events.push(PullEvent { actor, timestamp:reflog_storage::reflog_timestamp()?, base:p.base.clone(),head:p.head.clone(),
-                    kind:PullEventKind::MutationApplied { operation_id,request_sha256,revision:p.version } });
+            if let Some((operation_id, request_sha256)) = scope {
+                p.events.push(PullEvent {
+                    actor,
+                    timestamp: reflog_storage::reflog_timestamp()?,
+                    base: p.base.clone(),
+                    head: p.head.clone(),
+                    kind: PullEventKind::MutationApplied {
+                        operation_id,
+                        request_sha256,
+                        revision: p.version,
+                    },
+                });
             }
         }
         self.save_pull(&p)?;
         Ok(p)
     }
-    pub(crate) fn reconcile_hosted_merge(&self, gate:&ServiceGuard, scope:&PullOperationScope, number:u64) -> RepositoryResult<()> {
+    pub(crate) fn reconcile_hosted_merge(
+        &self,
+        gate: &ServiceGuard,
+        scope: &PullOperationScope,
+        number: u64,
+    ) -> RepositoryResult<()> {
         self.pull_operation_guard(gate)?;
-        if self.read_pull_marker(scope)?.is_none() { return Ok(()); }
+        if self.read_pull_marker(scope)?.is_none() {
+            return Ok(());
+        }
         let p = self.pull(number)?;
         if p.state == PullState::Merging && p.events.last().is_some_and(|e| matches!(&e.kind,
             PullEventKind::HostedMergeStarted {operation_id,request_sha256} if *operation_id==scope.operation_id && *request_sha256==scope.request_sha256 && e.actor==scope.actor)) {
