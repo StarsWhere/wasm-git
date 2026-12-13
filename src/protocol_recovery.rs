@@ -360,7 +360,7 @@ mod tests {
         };
         let binding = UploadBinding::for_payload(
             Operation::UpdateRef {
-                namespace: update.namespace.clone(),
+                namespace: update.namespace,
                 name: update.name.clone(),
                 expected: update.expected.clone(),
                 new: update.new.clone(),

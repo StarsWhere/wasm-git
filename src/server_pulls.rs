@@ -496,9 +496,11 @@ fn run_with_scope(
                 &bundle,
                 &updates,
                 &[],
-                None,
-                scope.map(|s| s.operation_id.as_str()),
-                Some((&prepared, method)),
+                receive::Publication::Merge {
+                    operation: scope.map(|s| s.operation_id.as_str()),
+                    pull: &prepared,
+                    method,
+                },
             ) {
                 if error.publication_unknown {
                     return Err(format!(

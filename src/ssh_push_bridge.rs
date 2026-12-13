@@ -195,13 +195,8 @@ impl PushReply {
         }
         match self.state {
             PushState::Missing
-                if self.kind == "inspect" && self.tip.is_none() && self.error.is_none() =>
-            {
-                ()
-            }
-            PushState::Ready | PushState::Closed if self.tip.is_none() && self.error.is_none() => {
-                ()
-            }
+                if self.kind == "inspect" && self.tip.is_none() && self.error.is_none() => {}
+            PushState::Ready | PushState::Closed if self.tip.is_none() && self.error.is_none() => {}
             PushState::Applied if self.error.is_none() => {
                 crate::binary::oid(self.tip.as_deref().ok_or("missing committed tip")?)
                     .map(|_| ())?

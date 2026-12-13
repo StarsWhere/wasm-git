@@ -201,7 +201,7 @@ pub(super) fn run(
         let custodian = owner.as_deref() == Some(request.actor.as_str());
         let enrolling = matches!(&request.change, Change::Enroll);
         if guard.generation != request.policy_generation
-            || (!enrolling && !(custodian || grants.managers.contains(&request.actor)))
+            || !(enrolling || custodian || grants.managers.contains(&request.actor))
             || (enrolling && owner.is_some() && !custodian)
         {
             return Ok(reply(Outcome::Forbidden, None));

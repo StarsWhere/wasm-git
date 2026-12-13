@@ -2317,7 +2317,7 @@ fn push_command(root: &str, args: &[&str], allow_http: bool) -> RepositoryResult
                         bindings.insert(name.clone(), name.clone());
                     }
                     updates.push(protocol::RefUpdate {
-                        namespace: namespace.clone(),
+                        namespace,
                         name: name.clone(),
                         expected: remote_refs.get(name).cloned(),
                         new: Some(new.clone()),
@@ -2328,7 +2328,7 @@ fn push_command(root: &str, args: &[&str], allow_http: bool) -> RepositoryResult
                     for (name, old) in remote_refs {
                         if !local_refs.contains_key(name) {
                             updates.push(protocol::RefUpdate {
-                                namespace: namespace.clone(),
+                                namespace,
                                 name: name.clone(),
                                 expected: Some(old.clone()),
                                 new: None,
@@ -2463,7 +2463,7 @@ fn push_command(root: &str, args: &[&str], allow_http: bool) -> RepositoryResult
             &repo,
             &remote,
             vec![protocol::RefUpdate {
-                namespace: namespace.clone(),
+                namespace,
                 name: reference.clone(),
                 expected: expected.clone(),
                 new: source.clone(),

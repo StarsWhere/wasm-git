@@ -39,6 +39,7 @@ mod pulls;
 #[path = "repository_shared_pulls.rs"]
 mod shared_pulls;
 pub(crate) use pull_operations::PullOperationScope;
+pub(crate) use pulls::{PullEditTarget, PullRefresh};
 pub(crate) use shared_pulls::captured_for_target;
 #[path = "repository_signing.rs"]
 mod signing_storage;

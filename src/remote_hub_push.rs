@@ -135,9 +135,7 @@ impl PushLock {
             crate::output::sync_directory(&self.directory)
         })();
         let cleanup = fs::remove_file(&temp);
-        if let Err(error) = result {
-            return Err(error);
-        }
+        result?;
         cleanup.map_err(|e| format!("remove pending Hub push staging file: {e}"))
     }
 

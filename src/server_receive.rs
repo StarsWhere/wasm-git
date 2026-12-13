@@ -249,8 +249,22 @@ pub(super) fn publish(
     scope: Option<&crate::repository::ScopedExecution>,
 ) -> Result<(), ReceiveError> {
     publish_named(
-        settings, name, repo, bytes, updates, options, scope, None, None,
+        settings,
+        name,
+        repo,
+        bytes,
+        updates,
+        options,
+        Publication::Push(scope),
     )
+}
+pub(super) enum Publication<'a> {
+    Push(Option<&'a crate::repository::ScopedExecution>),
+    Merge {
+        operation: Option<&'a str>,
+        pull: &'a crate::pull::PullRecord,
+        method: crate::pull::MergeMethod,
+    },
 }
 pub(super) fn publish_named(
     settings: &Settings,
@@ -259,10 +273,16 @@ pub(super) fn publish_named(
     bytes: &[u8],
     updates: &[RefUpdate],
     options: &[String],
-    scope: Option<&crate::repository::ScopedExecution>,
-    merge_operation: Option<&str>,
-    merge: Option<(&crate::pull::PullRecord, crate::pull::MergeMethod)>,
+    publication: Publication<'_>,
 ) -> Result<(), ReceiveError> {
+    let (scope, merge_operation, merge) = match publication {
+        Publication::Push(scope) => (scope, None, None),
+        Publication::Merge {
+            operation,
+            pull,
+            method,
+        } => (None, operation, Some((pull, method))),
+    };
     let transaction = format!(
         "{}-{}-{}",
         crate::platform_fs::process_id(),
@@ -435,7 +455,7 @@ pub(super) fn publish_selective(
                         settings,
                         name,
                         &Operation::UpdateRef {
-                            namespace: update.namespace.clone(),
+                            namespace: update.namespace,
                             name: update.name.clone(),
                             expected: update.expected.clone(),
                             new: update.new.clone(),

@@ -1,6 +1,28 @@
 //! Durable PR snapshots, exact merge leases, recovery evidence and GC roots.
 use super::*;
 use crate::pull::*;
+/// The record version and the pinned branch tips must still match under lock.
+#[derive(Clone, Copy)]
+pub(crate) struct PullEditTarget<'a> {
+    pub number: u64,
+    pub revision: u64,
+    pub head: &'a str,
+    pub base: &'a str,
+}
+
+pub(crate) struct PullRefresh<'a> {
+    pub captured: &'a str,
+    pub bundle: &'a [u8],
+    pub expected: (&'a str, &'a str),
+}
+
+#[derive(Clone, Copy)]
+struct ScopedEdit<'a> {
+    scope: &'a PullOperationScope,
+    expected: (&'a str, &'a str),
+    next: Option<(&'a str, &'a str)>,
+}
+
 const MAGIC: &[u8] = b"WGTPR001";
 const MAX_RECORD: usize = 16 * 1024 * 1024;
 
@@ -540,11 +562,11 @@ impl Repository {
         p: PullRecord,
         bundle: &[u8],
         scope: &PullOperationScope,
-        head: &str,
-        base: &str,
+        expected: (&str, &str),
         before_publish: impl FnOnce() -> RepositoryResult<()>,
     ) -> RepositoryResult<PullRecord> {
         self.pull_operation_guard(gate)?;
+        let (head, base) = expected;
         self.create_pull_checked(p, bundle, Some((scope, head, base)), before_publish)
     }
     fn create_pull_checked(
@@ -670,43 +692,43 @@ impl Repository {
         actor: &str,
         refresh: Option<(&str, &[u8])>,
     ) -> RepositoryResult<PullRecord> {
-        self.edit_pull_checked(number, version, edit, actor, refresh, None, || Ok(()))
+        self.edit_pull_checked((number, version), edit, actor, refresh, None, || Ok(()))
     }
     pub(crate) fn edit_pull_scoped(
         &self,
         gate: &ServiceGuard,
-        number: u64,
-        version: u64,
+        target: PullEditTarget<'_>,
         edit: impl FnOnce(&mut PullRecord) -> RepositoryResult<PullEventKind>,
         scope: &PullOperationScope,
-        refresh: Option<(&str, &[u8])>,
-        expected: (&str, &str),
-        next: Option<(&str, &str)>,
+        refresh: Option<PullRefresh<'_>>,
         before_publish: impl FnOnce() -> RepositoryResult<()>,
     ) -> RepositoryResult<PullRecord> {
         self.pull_operation_guard(gate)?;
+        let scoped = ScopedEdit {
+            scope,
+            expected: (target.head, target.base),
+            next: refresh.as_ref().map(|r| r.expected),
+        };
         self.edit_pull_checked(
-            number,
-            version,
+            (target.number, target.revision),
             edit,
             &scope.actor,
-            refresh,
-            Some((scope, expected, next)),
+            refresh.map(|r| (r.captured, r.bundle)),
+            Some(scoped),
             before_publish,
         )
     }
     fn edit_pull_checked(
         &self,
-        number: u64,
-        version: u64,
+        (number, version): (u64, u64),
         edit: impl FnOnce(&mut PullRecord) -> RepositoryResult<PullEventKind>,
         actor: &str,
         refresh: Option<(&str, &[u8])>,
-        scoped: Option<(&PullOperationScope, (&str, &str), Option<(&str, &str)>)>,
+        scoped: Option<ScopedEdit<'_>>,
         before_publish: impl FnOnce() -> RepositoryResult<()>,
     ) -> RepositoryResult<PullRecord> {
         let _lock = self.lock()?;
-        if let Some((scope, _, next)) = scoped {
+        if let Some(ScopedEdit { scope, next, .. }) = scoped {
             let marker = self
                 .read_pull_marker(scope)?
                 .ok_or("pull operation is not reserved")?;
@@ -721,7 +743,12 @@ impl Repository {
         }
         let mut p = self.read_pull(number)?;
         check_version(&p, version)?;
-        if let Some((scope, (head, base), _)) = scoped {
+        if let Some(ScopedEdit {
+            scope,
+            expected: (head, base),
+            ..
+        }) = scoped
+        {
             if !super::shared_pulls::captured_for_target(&p, &scope.repository)
                 || p.head != head
                 || p.base != base
@@ -759,7 +786,12 @@ impl Repository {
                 .refs
                 .get(&p.base_branch)
                 .ok_or("pull base branch was deleted")?;
-            if let Some((scope, _, Some((new_head, new_base)))) = scoped {
+            if let Some(ScopedEdit {
+                scope,
+                next: Some((new_head, new_base)),
+                ..
+            }) = scoped
+            {
                 if head != new_head
                     || base != new_base
                     || (p.source_repository == scope.repository
@@ -782,12 +814,10 @@ impl Repository {
             self.install_snapshot_objects(&incoming)?;
         }
         event(&mut p, actor, kind)?;
-        if let Some((scope, _, _)) = scoped {
+        if let Some(ScopedEdit { scope, .. }) = scoped {
             if refresh.is_some() && p.source_repository != scope.repository {
                 super::shared_pulls::append(&mut p, actor, &scope.repository)?;
             }
-        }
-        if let Some((scope, _, _)) = scoped {
             super::pull_operations::append_receipt(&mut p, scope)?;
         }
         self.save_pull_checked(&p, before_publish)?;

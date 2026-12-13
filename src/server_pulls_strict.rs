@@ -1,7 +1,9 @@
 //! Credential-bound same-repository PR mutations with durable operation receipts.
 use super::*;
 use crate::protocol::{PullMutation, PullMutationCommand, PullMutationState, PullMutationStatus};
-use crate::repository::{captured_for_target, PullOperationScope, ServiceGuard};
+use crate::repository::{
+    captured_for_target, PullEditTarget, PullOperationScope, PullRefresh, ServiceGuard,
+};
 
 fn share_allowed(settings: &Settings, target: &str, source_name: &str) -> Result<(), String> {
     if source_name == target
@@ -67,21 +69,17 @@ fn edit_state(
     repo: &Repository,
     gate: &ServiceGuard,
     scope: &PullOperationScope,
-    number: u64,
-    revision: u64,
-    head: &str,
-    base: &str,
+    target: PullEditTarget<'_>,
     change: StateEdit,
 ) -> Result<(), String> {
-    let current = repo.pull(number)?;
+    let current = repo.pull(target.number)?;
     if !captured_for_target(&current, name) {
         return Err("pull capture is unavailable".into());
     }
     owner_or_writer(settings, name, &current)?;
     repo.edit_pull_scoped(
         gate,
-        number,
-        revision,
+        target,
         |p| {
             owner_or_writer(settings, name, p)?;
             Ok(match change {
@@ -128,8 +126,6 @@ fn edit_state(
             })
         },
         scope,
-        None,
-        (head, base),
         None,
         || {
             owner_or_writer(settings, name, &current)?;
@@ -230,7 +226,7 @@ pub(crate) fn run(
                 events: vec![],
                 merge: None,
             };
-            repo.create_pull_scoped(gate, p, &bundle, scope, &head, &base, || {
+            repo.create_pull_scoped(gate, p, &bundle, scope, (&head, &base), || {
                 can_write(settings, &settings.actor, name, &source_branch)?;
                 credential_limit(settings).require_current()
             })?;
@@ -272,7 +268,7 @@ pub(crate) fn run(
                 events: vec![],
                 merge: None,
             };
-            repo.create_pull_scoped(gate, p, &bundle, scope, &head, &base, || {
+            repo.create_pull_scoped(gate, p, &bundle, scope, (&head, &base), || {
                 can_write(settings, &settings.actor, name, &base_branch)?;
                 share_allowed(settings, name, &source_repository)?;
                 if source.state()?.branches.get(&source_branch) != Some(&head) {
@@ -300,8 +296,12 @@ pub(crate) fn run(
             }
             repo.edit_pull_scoped(
                 gate,
-                number,
-                revision,
+                PullEditTarget {
+                    number,
+                    revision,
+                    head: &head,
+                    base: &base,
+                },
                 |p| {
                     owner_or_writer(settings, name, p)?;
                     if !matches!(p.state, PullState::Open | PullState::Draft) {
@@ -313,9 +313,11 @@ pub(crate) fn run(
                     })
                 },
                 scope,
-                Some((&captured, &bundle)),
-                (&head, &base),
-                Some((&new_head, &new_base)),
+                Some(PullRefresh {
+                    captured: &captured,
+                    bundle: &bundle,
+                    expected: (&new_head, &new_base),
+                }),
                 || {
                     owner_or_writer(settings, name, &current)?;
                     can_write(settings, &settings.actor, name, &current.source_branch)?;
@@ -351,8 +353,12 @@ pub(crate) fn run(
             }
             repo.edit_pull_scoped(
                 gate,
-                number,
-                revision,
+                PullEditTarget {
+                    number,
+                    revision,
+                    head: &head,
+                    base: &base,
+                },
                 |p| {
                     can_write(settings, &settings.actor, name, &p.base_branch)?;
                     if !matches!(p.state, PullState::Open | PullState::Draft) {
@@ -364,9 +370,11 @@ pub(crate) fn run(
                     })
                 },
                 scope,
-                Some((&captured, &bundle)),
-                (&head, &base),
-                Some((&new_head, &new_base)),
+                Some(PullRefresh {
+                    captured: &captured,
+                    bundle: &bundle,
+                    expected: (&new_head, &new_base),
+                }),
                 || {
                     can_write(settings, &settings.actor, name, &current.base_branch)?;
                     share_allowed(settings, name, &source_repository)?;
@@ -392,8 +400,12 @@ pub(crate) fn run(
             can_write(settings, &settings.actor, name, &current.base_branch)?;
             repo.edit_pull_scoped(
                 gate,
-                number,
-                revision,
+                PullEditTarget {
+                    number,
+                    revision,
+                    head: &head,
+                    base: &base,
+                },
                 |p| {
                     can_write(settings, &settings.actor, name, &p.base_branch)?;
                     if p.state != PullState::Open {
@@ -405,8 +417,6 @@ pub(crate) fn run(
                     Ok(PullEventKind::Review { decision, body })
                 },
                 scope,
-                None,
-                (&head, &base),
                 None,
                 || {
                     can_write(settings, &settings.actor, name, &current.base_branch)?;
@@ -424,12 +434,14 @@ pub(crate) fn run(
             can_comment(settings, name)?;
             repo.edit_pull_scoped(
                 gate,
-                number,
-                revision,
+                PullEditTarget {
+                    number,
+                    revision,
+                    head: &head,
+                    base: &base,
+                },
                 |_| Ok(PullEventKind::Comment { body }),
                 scope,
-                None,
-                (&head, &base),
                 None,
                 || can_comment(settings, name),
             )?;
@@ -447,10 +459,12 @@ pub(crate) fn run(
             repo,
             gate,
             scope,
-            number,
-            revision,
-            &head,
-            &base,
+            PullEditTarget {
+                number,
+                revision,
+                head: &head,
+                base: &base,
+            },
             StateEdit::Update(title, body),
         )?,
         PullMutationCommand::Close {
@@ -464,10 +478,12 @@ pub(crate) fn run(
             repo,
             gate,
             scope,
-            number,
-            revision,
-            &head,
-            &base,
+            PullEditTarget {
+                number,
+                revision,
+                head: &head,
+                base: &base,
+            },
             StateEdit::Close,
         )?,
         PullMutationCommand::Reopen {
@@ -481,10 +497,12 @@ pub(crate) fn run(
             repo,
             gate,
             scope,
-            number,
-            revision,
-            &head,
-            &base,
+            PullEditTarget {
+                number,
+                revision,
+                head: &head,
+                base: &base,
+            },
             StateEdit::Reopen,
         )?,
         PullMutationCommand::Ready {
@@ -498,10 +516,12 @@ pub(crate) fn run(
             repo,
             gate,
             scope,
-            number,
-            revision,
-            &head,
-            &base,
+            PullEditTarget {
+                number,
+                revision,
+                head: &head,
+                base: &base,
+            },
             StateEdit::Ready,
         )?,
         PullMutationCommand::Draft {
@@ -515,10 +535,12 @@ pub(crate) fn run(
             repo,
             gate,
             scope,
-            number,
-            revision,
-            &head,
-            &base,
+            PullEditTarget {
+                number,
+                revision,
+                head: &head,
+                base: &base,
+            },
             StateEdit::Draft,
         )?,
         PullMutationCommand::Check {
@@ -552,8 +574,12 @@ pub(crate) fn run(
             let expected_context = context.clone();
             repo.edit_pull_scoped(
                 gate,
-                number,
-                revision,
+                PullEditTarget {
+                    number,
+                    revision,
+                    head: &head,
+                    base: &base,
+                },
                 |p| {
                     check_issuer(settings, name, p, &context)?;
                     if !matches!(p.state, PullState::Open | PullState::Draft) {
@@ -566,8 +592,6 @@ pub(crate) fn run(
                     })
                 },
                 scope,
-                None,
-                (&head, &base),
                 None,
                 || {
                     check_issuer(settings, name, &current, &expected_context)?;
