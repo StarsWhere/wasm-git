@@ -523,13 +523,19 @@ fn upstream_metadata_commands_obey_index_remote_and_writer_locks_without_partial
             fs::write(&file, b"fixed held lock").unwrap();
             None
         } else {
-            let held = fs::OpenOptions::new().read(true).write(true).open(&file).unwrap();
+            let held = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&file)
+                .unwrap();
             held.try_lock().unwrap();
             Some(held)
         };
         fixture.reject(&["branch", fixture.repo(), "-u", "origin/main"]);
         drop(held);
-        if lock == "remote.lock" { fs::remove_file(file).unwrap(); }
+        if lock == "remote.lock" {
+            fs::remove_file(file).unwrap();
+        }
     }
     fixture.ok(&["branch", fixture.repo(), "-u", "origin/main"]);
     for lock in ["index.lock", "remote.lock", "write.lock"] {
@@ -538,7 +544,11 @@ fn upstream_metadata_commands_obey_index_remote_and_writer_locks_without_partial
             fs::write(&file, b"fixed held lock").unwrap();
             None
         } else {
-            let held = fs::OpenOptions::new().read(true).write(true).open(&file).unwrap();
+            let held = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&file)
+                .unwrap();
             held.try_lock().unwrap();
             Some(held)
         };
@@ -546,7 +556,9 @@ fn upstream_metadata_commands_obey_index_remote_and_writer_locks_without_partial
         fixture.reject(&["branch", fixture.repo(), "-vv"]);
         fixture.reject(&["rev-parse", fixture.repo(), "@{u}"]);
         drop(held);
-        if lock == "remote.lock" { fs::remove_file(file).unwrap(); }
+        if lock == "remote.lock" {
+            fs::remove_file(file).unwrap();
+        }
     }
     assert_eq!(fixture.head("@{u}"), fixture.head("origin/main"));
 }

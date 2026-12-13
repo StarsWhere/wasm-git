@@ -498,7 +498,11 @@ fn missing_invalid_or_locked_index_and_unborn_head_never_publish_a_resolution() 
     );
     for name in ["index.lock", "write.lock"] {
         let lock = t.path(&format!(".wasm-git/{name}"));
-        let held = fs::OpenOptions::new().read(true).write(true).open(&lock).unwrap();
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&lock)
+            .unwrap();
         held.try_lock().unwrap();
         unchanged(
             &t,

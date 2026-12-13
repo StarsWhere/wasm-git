@@ -604,7 +604,11 @@ fn index_info_binary_framing_and_batch_errors_keep_index_and_work_bytes_unchange
     }
     ok(&["update-index", r, "--index-info"], Some(b"0 0\ta.wasm\n"));
     assert_eq!(ok(&["ls-files", r], None), "");
-    let held = fs::OpenOptions::new().read(true).write(true).open(root.join(".wasm-git/index.lock")).unwrap();
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(root.join(".wasm-git/index.lock"))
+        .unwrap();
     held.try_lock().unwrap();
     fail(
         &["update-index", r, "--index-info"],
@@ -964,7 +968,11 @@ fn malformed_options_help_literal_messages_and_locks_have_no_side_effects() {
         serde_json::from_str(&ok(&["cat-file", path(root), "-p", &id], None)).unwrap();
     assert_eq!(value["message"], "--help");
     let before = files(root);
-    let held = fs::OpenOptions::new().read(true).write(true).open(root.join(".wasm-git/write.lock")).unwrap();
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(root.join(".wasm-git/write.lock"))
+        .unwrap();
     held.try_lock().unwrap();
     fail(
         &["hash-object", path(root), "-w", "--stdin"],

@@ -521,9 +521,7 @@ fn scoped_uploads_bind_authenticated_actor_and_recover_the_same_result() {
         .stdin
         .take()
         .unwrap()
-        .write_all(
-            &serde_json::to_vec(&upload_request).unwrap(),
-        )
+        .write_all(&serde_json::to_vec(&upload_request).unwrap())
         .unwrap();
     let raw = success(client.wait_with_output().unwrap());
     let reply: serde_json::Value = serde_json::from_str(&raw).unwrap();
@@ -533,9 +531,21 @@ fn scoped_uploads_bind_authenticated_actor_and_recover_the_same_result() {
         matches!(reply, protocol::ScopedUploadReply::Status { status: protocol::ScopedUploadStatus { state: Some(protocol::ScopedUploadState::FinishedV4 { receipt }), .. }, .. } if receipt.response.ok)
     );
     let request = serde_json::to_string(&upload_request).unwrap();
-    let validation = format!(r#"{{"kind":"upload_cli_reply","repository":"project","request":{request},"process_exit":0,"response":{raw}}}"#);
-    let mut validator = Command::new(env!("CARGO_BIN_EXE_wasm-git")).args(["--format", "json", "integration-validate"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-    validator.stdin.take().unwrap().write_all(validation.as_bytes()).unwrap();
+    let validation = format!(
+        r#"{{"kind":"upload_cli_reply","repository":"project","request":{request},"process_exit":0,"response":{raw}}}"#
+    );
+    let mut validator = Command::new(env!("CARGO_BIN_EXE_wasm-git"))
+        .args(["--format", "json", "integration-validate"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    validator
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(validation.as_bytes())
+        .unwrap();
     assert!(validator.wait_with_output().unwrap().status.success());
     assert!(!s.rpc("alice", cancel(), &[]).0.ok);
 }

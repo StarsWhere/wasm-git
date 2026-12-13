@@ -35,7 +35,10 @@ impl Drop for ResourceLock {
         // description before CLOEXEC takes effect. Unlock explicitly when the
         // operation ends instead of waiting for that child to exec or exit.
         if let Err(error) = self._file.unlock() {
-            crate::cli_error(&format!("cannot release lock {}: {error}", self.lock_path.display()));
+            crate::cli_error(&format!(
+                "cannot release lock {}: {error}",
+                self.lock_path.display()
+            ));
         }
     }
 }
@@ -349,10 +352,15 @@ mod lock_tests {
         }
     }
     impl Drop for Temp {
-        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
     }
 
-    struct ChildGuard { pid: libc::pid_t, reaped: bool }
+    struct ChildGuard {
+        pid: libc::pid_t,
+        reaped: bool,
+    }
     impl ChildGuard {
         fn wait(&mut self) -> std::io::Result<i32> {
             let deadline = Instant::now() + Duration::from_secs(10);
@@ -360,14 +368,24 @@ mod lock_tests {
             loop {
                 // SAFETY: pid is the child returned by this test's fork.
                 let result = unsafe { libc::waitpid(self.pid, &mut status, libc::WNOHANG) };
-                if result == self.pid { self.reaped = true; return Ok(status); }
+                if result == self.pid {
+                    self.reaped = true;
+                    return Ok(status);
+                }
                 if result < 0 {
                     let error = std::io::Error::last_os_error();
-                    if error.raw_os_error() == Some(libc::ECHILD) { self.reaped = true; }
-                    if error.raw_os_error() != Some(libc::EINTR) { return Err(error); }
+                    if error.raw_os_error() == Some(libc::ECHILD) {
+                        self.reaped = true;
+                    }
+                    if error.raw_os_error() != Some(libc::EINTR) {
+                        return Err(error);
+                    }
                 }
                 if Instant::now() >= deadline {
-                    return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "child did not exit"));
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "child did not exit",
+                    ));
                 }
                 std::thread::sleep(Duration::from_millis(5));
             }
@@ -377,8 +395,12 @@ mod lock_tests {
         fn drop(&mut self) {
             if !self.reaped {
                 // SAFETY: this is our unreaped child, so its PID cannot be reused.
-                unsafe { libc::kill(self.pid, libc::SIGKILL); }
-                if let Err(error) = self.wait() { eprintln!("could not reap test child: {error}"); }
+                unsafe {
+                    libc::kill(self.pid, libc::SIGKILL);
+                }
+                if let Err(error) = self.wait() {
+                    eprintln!("could not reap test child: {error}");
+                }
             }
         }
     }
@@ -417,9 +439,13 @@ mod lock_tests {
                 libc::close(notify_read_fd);
                 libc::close(release_write_fd);
                 let ready = [1u8];
-                if libc::write(notify_write_fd, ready.as_ptr().cast(), 1) != 1 { libc::_exit(120); }
+                if libc::write(notify_write_fd, ready.as_ptr().cast(), 1) != 1 {
+                    libc::_exit(120);
+                }
                 let mut resume = [0u8];
-                if libc::read(release_read_fd, resume.as_mut_ptr().cast(), 1) != 1 { libc::_exit(121); }
+                if libc::read(release_read_fd, resume.as_mut_ptr().cast(), 1) != 1 {
+                    libc::_exit(121);
+                }
                 let argv = [c"true".as_ptr(), std::ptr::null()];
                 let env = [std::ptr::null()];
                 libc::execve(c"/bin/true".as_ptr(), argv.as_ptr(), env.as_ptr());
@@ -435,7 +461,10 @@ mod lock_tests {
             let mut byte = [0u8; 1];
             let _ = ready_tx.send(notify_read.read_exact(&mut byte));
         });
-        ready_rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+        ready_rx
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap()
+            .unwrap();
         assert!(acquire_lock(&path, &temp.0).is_err());
         drop_tx.send(()).unwrap();
         dropped_rx.recv_timeout(Duration::from_secs(10)).unwrap();

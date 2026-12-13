@@ -471,7 +471,14 @@ fn result_type_comes_from_selected_memory_not_native_pointer_width() {
                 section(
                     &mut bytes,
                     5,
-                    &[2, if wide { 0 } else { 4 }, 1, if wide { 0x34 } else { 0x30 }, 4, 1],
+                    &[
+                        2,
+                        if wide { 0 } else { 4 },
+                        1,
+                        if wide { 0x34 } else { 0x30 },
+                        4,
+                        1,
+                    ],
                 );
                 let mut body = vec![0];
                 for _ in 0..inputs {
@@ -505,7 +512,10 @@ fn allocation_tag_accesses_remain_visible_in_unsafe_path_analysis() {
         };
         for wide in [false, true] {
             let bytes = fixture(&instruction(opcode, 1), inputs, outputs, wide, false);
-            assert!(valid(&bytes, WasmFeatures::all()), "{name}, memory64={wide}");
+            assert!(
+                valid(&bytes, WasmFeatures::all()),
+                "{name}, memory64={wide}"
+            );
             let analysis = parse::parse_module(&bytes).unwrap().resolve().analyze();
             match expected {
                 Some(kind) => {

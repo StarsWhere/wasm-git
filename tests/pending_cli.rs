@@ -619,7 +619,11 @@ fn invalid_control_forms_help_and_locks_do_not_change_pending_or_tracked_bytes()
         rejected(&t, &args);
     }
     for lock in ["index.lock", "write.lock"] {
-        let held = fs::OpenOptions::new().read(true).write(true).open(t.path(&format!(".wasm-git/{lock}"))).unwrap();
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(t.path(&format!(".wasm-git/{lock}")))
+            .unwrap();
         held.try_lock().unwrap();
         rejected(&t, &["merge", t.root(), "--abort"]);
         rejected(&t, &["merge", t.root(), "--continue", "--resolved-index"]);

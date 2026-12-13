@@ -126,7 +126,11 @@ fn cleanup_ignored_only_exclusions_path_scopes_and_worktree_lock_are_exact() {
         fs::write(root.join(name), name).unwrap();
     }
     let before = snapshot(root);
-    let held = fs::OpenOptions::new().read(true).write(true).open(root.join(".wasm-git/index.lock")).unwrap();
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(root.join(".wasm-git/index.lock"))
+        .unwrap();
     held.try_lock().unwrap();
     assert!(!execute(&["clean", path(root), "-f", "-x"]).status.success());
     drop(held);

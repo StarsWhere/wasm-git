@@ -901,7 +901,9 @@ fn core_section(
                             format!("{import:?}")
                         },
                     );
-                    if !shared && matches!(import.ty, TypeRef::Memory(m) if m.adm_bits.is_some() || m.memtag) {
+                    if !shared
+                        && matches!(import.ty, TypeRef::Memory(m) if m.adm_bits.is_some() || m.memtag)
+                    {
                         let mut raw = source.clone();
                         raw.read_bytes(*start - crate::input_offset(raw.original_position()))?;
                         if single {
@@ -909,7 +911,12 @@ fn core_section(
                         }
                         raw.read_unlimited_string()?; // item
                         raw.read_u8()?; // proven memory kind
-                        imported_memory_fields(source.clone(), &mut entry, crate::input_offset(raw.original_position()), diagnostics);
+                        imported_memory_fields(
+                            source.clone(),
+                            &mut entry,
+                            crate::input_offset(raw.original_position()),
+                            diagnostics,
+                        );
                     }
                     region.children.push(entry);
                 }

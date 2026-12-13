@@ -1,7 +1,7 @@
 //! Presentation/automation transport; deliberately separate from repository and
 //! network encodings. A machine response is one versioned record, even on error.
-use serde_json::Value;
 use crate::protocol::{CommandEnvelope, CommandError, CommandResult};
+use serde_json::Value;
 use std::io::{IsTerminal, Write};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -71,11 +71,22 @@ impl Format {
         } else if output.is_empty() {
             CommandResult::Empty
         } else {
-            CommandResult::Text { text: output.to_owned() }
+            CommandResult::Text {
+                text: output.to_owned(),
+            }
         };
-        let record = CommandEnvelope { protocol: "wasm-git.command".into(), version: 1,
-            command: command.into(), ok: code == 0, exit_code: code, result,
-            error: error.map(|message| CommandError { code: "command_failed".into(), message: message.into() }) };
+        let record = CommandEnvelope {
+            protocol: "wasm-git.command".into(),
+            version: 1,
+            command: command.into(),
+            ok: code == 0,
+            exit_code: code,
+            result,
+            error: error.map(|message| CommandError {
+                code: "command_failed".into(),
+                message: message.into(),
+            }),
+        };
         let bytes = if self == Self::Json {
             let mut bytes = serde_json::to_vec(&record).expect("serializable command response");
             bytes.push(b'\n');
