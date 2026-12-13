@@ -185,6 +185,13 @@ pub(crate) fn run(
             let current = repo.pull(number)?;
             if !captured_for_target(&current, name) { return Err("pull capture is unavailable".into()); }
             check_issuer(settings, name, &current, &context)?;
+            let reference = format!("refs/heads/{}", current.base_branch);
+            let cutoff = policy::check_cutoff(&settings.root, name, &reference)?;
+            if cutoff != 0 && !policy::check_issued_after(
+                &settings.root, name, &settings.actor, &scope.operation_id, &scope.request_sha256, cutoff,
+            )? {
+                return Err("check credential predates the current branch protection".into());
+            }
             let expected_context = context.clone();
             repo.edit_pull_scoped(gate, number, revision, |p| {
                 check_issuer(settings, name, p, &context)?;

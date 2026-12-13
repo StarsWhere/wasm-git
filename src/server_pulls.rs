@@ -274,6 +274,11 @@ pub(super) fn approve(
         .iter()
         .filter(|(actor, v)| **actor != p.author && **v == ReviewDecision::Approve)
         .count();
+    let cutoff = if rules.iter().any(|rule| !rule.required_checks.is_empty()) {
+        policy::check_cutoff(&settings.root, name, &reference)?
+    } else {
+        0
+    };
     for r in rules {
         if !r.methods.contains(&method) {
             return Err("merge method is disabled by branch protection".into());
@@ -287,24 +292,31 @@ pub(super) fn approve(
         for context in &r.required_checks {
             // Every matching rule must accept the same latest result. Revoking
             // its issuer must never revive an earlier success.
-            let check = current.iter().rev().find(|e| {
+            let check = current.iter().rposition(|e| {
                 matches!(&e.kind, PullEventKind::Check { context: c, .. } if c == context)
             });
-            if !check.is_some_and(|e| {
-                matches!(
-                    e.kind,
-                    PullEventKind::Check {
-                        state: CheckState::Success,
-                        ..
-                    }
-                ) && r.check_issuers
-                    .get(context)
-                    .is_some_and(|allowed| allowed.contains(&e.actor))
-                    && can_write(settings, &e.actor, name, &p.base_branch).is_ok()
-            }) {
-                return Err(format!(
-                    "required check is missing or unsuccessful: {context}"
-                ));
+            let denied = || format!("required check is missing or unsuccessful: {context}");
+            let index = check.ok_or_else(denied)?;
+            let e = &current[index];
+            if !matches!(e.kind, PullEventKind::Check { state: CheckState::Success, .. })
+                || !r.check_issuers.get(context).is_some_and(|allowed| allowed.contains(&e.actor))
+                || can_write(settings, &e.actor, name, &p.base_branch).is_err()
+            {
+                return Err(denied());
+            }
+            // Strict mutations persist their receipt immediately after the public event.
+            // An old result never becomes current merely because its rule was restored.
+            if cutoff != 0 {
+                let Some(PullEventKind::MutationApplied { operation_id, request_sha256, .. }) =
+                    current.get(index + 1).map(|event| &event.kind)
+                else {
+                    return Err(denied());
+                };
+                if !policy::check_issued_after(
+                    &settings.root, name, &e.actor, operation_id, request_sha256, cutoff,
+                )? {
+                    return Err(denied());
+                }
             }
         }
     }
@@ -559,6 +571,9 @@ fn run_with_scope(settings:&Settings,name:&str,repo:&Repository,command:PullComm
                             ..
                         } => {
                             check_issuer(settings, name, p, &context)?;
+                            if policy::check_cutoff(&settings.root, name, &format!("refs/heads/{}", p.base_branch))? != 0 {
+                                return Err("this protection requires a credential-bound check".into());
+                            }
                             PullEventKind::Check {
                                 context,
                                 state,

@@ -19,6 +19,7 @@ use wasm_git::{
     protocol::{
         self, CommandEnvelope, Operation, OperationCredentialQuery,
         OperationCredentialQueryReply, OperationCredentialReceipt, OperationCredentialRequest,
+        PullMutation, PullMutationCommand, PullMutationStatus, RecoveryAuditAction,
         RefNamespace, Request, Response, RetentionCommand, RetentionReply, ScopedUploadState,
         ScopedUploadStatus, UploadBinding,
     },
@@ -407,10 +408,21 @@ fn strict_author_verification_binds_fixed_commit_actor_and_public_key_bytes() {
     rpc(&server.address, "author-read", &rpc_request, &canonical).denied();
 }
 
+fn recover_pull(root: &Path, n: u64, original: &OperationCredentialRequest, action: RecoveryAuditAction) -> PullMutationStatus {
+    let recovery = protocol::OperationRecoveryRequest {
+        version: 1, recovery_id: id(n), original: original.clone(), action, reconcile: vec![],
+    };
+    let output = success(command(root, "operation-recover", &recovery));
+    let envelope: CommandEnvelope<protocol::OperationRecoveryReply> = serde_json::from_value(output).unwrap();
+    let reply = envelope.validate_for("operation-recover", 0).unwrap().unwrap();
+    reply.validate_for(&recovery).unwrap();
+    let protocol::RecoveryState::Pull { status } = &reply.state else { panic!("expected pull recovery") };
+    status.clone()
+}
+
 #[test]
 fn strict_pull_mutations_replay_and_recover_the_exact_original_operation() {
-    use wasm_git::{pull::{PullEventKind, ReviewDecision}, protocol::{PullMutation, PullMutationCommand,
-        PullMutationState, PullMutationStatus, RecoveryAuditAction, RecoveryState, OperationRecoveryReply, OperationRecoveryRequest}};
+    use wasm_git::{pull::{PullEventKind, ReviewDecision}, protocol::PullMutationState};
     let temp = Temp::new();
     fs::set_permissions(&temp.0, fs::Permissions::from_mode(0o700)).unwrap();
     let repo = Repository::init(temp.0.join("project")).unwrap();
@@ -432,15 +444,7 @@ fn strict_pull_mutations_replay_and_recover_the_exact_original_operation() {
         status.validate_scope(request).unwrap();
         status
     };
-    let recover = |n: u64, request: &OperationCredentialRequest, action: RecoveryAuditAction| {
-        let recovery = OperationRecoveryRequest { version: 1, recovery_id: id(n), original: request.clone(), action, reconcile: vec![] };
-        let output = success(command(&temp.0, "operation-recover", &recovery));
-        let envelope: CommandEnvelope<OperationRecoveryReply> = serde_json::from_value(output).unwrap();
-        let reply = envelope.validate_for("operation-recover", 0).unwrap().unwrap();
-        reply.validate_for(&recovery).unwrap();
-        let RecoveryState::Pull { status } = &reply.state else { panic!("expected pull recovery") };
-        status.clone()
-    };
+    let recover = |n, request: &OperationCredentialRequest, action| recover_pull(&temp.0, n, request, action);
     let create = original(501, "alice", "pull-create", PullMutationCommand::Create {
         source_branch: "topic".into(), base_branch: "main".into(), head: head.clone(), base: base.clone(),
         title: "Feature".into(), body: "Review the change".into(), draft: false });
@@ -566,9 +570,25 @@ fn strict_pull_mutations_replay_and_recover_the_exact_original_operation() {
     rpc(&server.address, "pull-create", &create.request, &[]).denied();
 }
 
+fn issue_pull(root: &Path, n: u64, actor: &str, command: PullMutationCommand) -> (OperationCredentialRequest, String) {
+    let token = format!("pull-state-{n}");
+    let mutation = PullMutation { version: 1, operation_id: id(n), command };
+    let original = issuance(n, actor, &token, request("project", Operation::PullMutation { mutation }), &[], now() + 120);
+    issue(root, &original);
+    (original, token)
+}
+
+fn send_pull(server: &Server, (original, token): &(OperationCredentialRequest, String)) -> PullMutationStatus {
+    let (header, bytes) = rpc(&server.address, token, &original.request, &[]).packet();
+    assert!(header.ok, "{:?}", header.error);
+    let status: PullMutationStatus = binary::decode(&bytes).unwrap();
+    status.validate_scope(original).unwrap();
+    status
+}
+
 #[test]
 fn strict_pull_lifecycle_and_checks_require_current_issuer_authority() {
-    use wasm_git::{pull::{CheckState, PullEventKind, PullState}, protocol::{PullMutation, PullMutationCommand, PullMutationState, PullMutationStatus}};
+    use wasm_git::{pull::{CheckState, PullEventKind, PullState}, protocol::PullMutationState};
     let temp = Temp::new();
     fs::set_permissions(&temp.0, fs::Permissions::from_mode(0o700)).unwrap();
     let repo = Repository::init(temp.0.join("project")).unwrap();
@@ -582,17 +602,8 @@ fn strict_pull_lifecycle_and_checks_require_current_issuer_authority() {
     let output = Command::new(env!("CARGO_BIN_EXE_wasm-git-server")).arg("compile-protection").arg(&config).arg(&compiled).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let server = Server::start_with_protection(&temp.0, true, None, Some(&compiled));
-    let original = |n: u64, actor: &str, command: PullMutationCommand| {
-        let token = format!("pull-state-{n}");
-        let request = issuance(n, actor, &token, request("project", Operation::PullMutation {
-            mutation: PullMutation { version: 1, operation_id: id(n), command } }), &[], now() + 120);
-        issue(&temp.0, &request); (request, token)
-    };
-    let send = |(original, token): &(OperationCredentialRequest, String)| {
-        let (header, bytes) = rpc(&server.address, token, &original.request, &[]).packet();
-        assert!(header.ok, "{:?}", header.error);
-        let status: PullMutationStatus = binary::decode(&bytes).unwrap(); status.validate_scope(original).unwrap(); status
-    };
+    let original = |n, actor: &str, command| issue_pull(&temp.0, n, actor, command);
+    let send = |request: &(OperationCredentialRequest, String)| send_pull(&server, request);
     let create = original(521, "alice", PullMutationCommand::Create { source_branch: "topic".into(), base_branch: "main".into(),
         head: head.clone(), base: base.clone(), title: "Feature".into(), body: String::new(), draft: false });
     assert!(matches!(send(&create).state, PullMutationState::Applied { .. }));
@@ -622,44 +633,125 @@ fn strict_pull_lifecycle_and_checks_require_current_issuer_authority() {
     assert!(!record.events.iter().any(|e| matches!(e.kind, PullEventKind::Refreshed { .. })));
 }
 
+fn strict_merge_fixture(root: &Path) -> (Server, Repository, String, String) {
+    fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
+    let source = Repository::init(root.join("source")).unwrap();
+    let base = source.commit(WASM, "base").unwrap();
+    source.create_branch("topic", &base).unwrap();
+    source.switch_branch("topic").unwrap();
+    let head = source.commit(WASM, "topic").unwrap();
+    source.switch_branch("main").unwrap();
+    let repo = Repository::clone_local(root.join("source"), root.join("project")).unwrap();
+    set_policy(root, 0, policy(true, true));
+    let server = Server::start(root, true, None);
+    let create = issue_pull(root, 581, "alice", PullMutationCommand::Create {
+        source_branch: "topic".into(), base_branch: "main".into(), base: base.clone(), head: head.clone(),
+        title: "A change".into(), body: String::new(), draft: false,
+    });
+    assert!(matches!(send_pull(&server, &create).state, protocol::PullMutationState::Applied { receipt }
+        if (receipt.number, receipt.revision) == (1, 1)));
+    (server, repo, base, head)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn strict_merge_requires_fresh_check_after_hosted_protection_round_trip() {
+    use protocol::{HostingChange, HostingOutcome, HostingReply, HostingRequest, HostingRule, PullMutationState};
+    use wasm_git::pull::{CheckState, MergeMethod, PullState};
+
+    let temp = Temp::new();
+    let (server, repo, base, head) = strict_merge_fixture(&temp.0);
+    let expires_at = now() + 120;
+    let manage = |n, expected_revision, change| {
+        let original = HostingRequest {
+            version: 1, operation_id: id(n), repository: "project".into(), actor: "alice".into(),
+            policy_generation: 1, expires_at, expected_revision, change,
+        };
+        let output = success(command(&temp.0, "repository-manage", &original));
+        let envelope: CommandEnvelope<HostingReply> = serde_json::from_value(output).unwrap();
+        let reply = envelope.validate_for("repository-manage", 0).unwrap().unwrap();
+        reply.validate_for(&original).unwrap();
+        assert_eq!(reply.outcome, HostingOutcome::Applied);
+    };
+    let main_rule = |methods| HostingRule {
+        reference: "refs/heads/main".into(), required_reviews: 0,
+        check_issuers: BTreeMap::from([("build".into(), vec!["bob".into()])]), methods,
+    };
+    let check = |n, revision| issue_pull(&temp.0, n, "bob", PullMutationCommand::Check {
+        number: 1, revision, head: head.clone(), base: base.clone(), context: "build".into(),
+        state: CheckState::Success, description: String::new(),
+    });
+    let merge = |n, revision| issue_pull(&temp.0, n, "alice", PullMutationCommand::Merge {
+        number: 1, revision, head: head.clone(), base: base.clone(),
+        method: MergeMethod::FastForward, message: "Integrate change".into(),
+    });
+
+    manage(590, 0, HostingChange::Enroll);
+    let main = main_rule(vec![MergeMethod::FastForward]);
+    let a = HostingChange::Protect(vec![main.clone()]);
+    manage(591, 0, a.clone());
+    let first = check(592, 1);
+    let checked = send_pull(&server, &first);
+    assert!(matches!(&checked.state, PullMutationState::Applied { receipt } if receipt.revision == 2));
+    let delayed = check(601, 2);
+
+    // No intervening PR traffic. Both policies allow this merge method and issuer.
+    let b = main_rule(vec![MergeMethod::FastForward, MergeMethod::Squash]);
+    manage(593, 1, HostingChange::Protect(vec![b]));
+    manage(594, 2, a.clone());
+    assert_eq!(send_pull(&server, &first), checked);
+    let stale = merge(595, 2);
+    let (denied, _) = rpc(&server.address, &stale.1, &stale.0.request, &[]).packet();
+    assert!(!denied.ok && denied.error.as_deref().is_some_and(|e| e.contains("check")), "{denied:?}");
+    assert!(matches!(recover_pull(&temp.0, 596, &stale.0, RecoveryAuditAction::Close).state, PullMutationState::Closed));
+    assert_eq!(repo.resolve("main").unwrap(), base);
+    let open = repo.pull(1).unwrap();
+    assert_eq!((open.state, open.version), (PullState::Open, 2));
+
+    // Reissuing the same credential cannot move its first issuance past the change.
+    issue(&temp.0, &delayed.0);
+    let (denied, _) = rpc(&server.address, &delayed.1, &delayed.0.request, &[]).packet();
+    assert!(!denied.ok, "delayed check accepted at unchanged PR revision: {denied:?}");
+    assert!(matches!(recover_pull(&temp.0, 602, &delayed.0, RecoveryAuditAction::Close).state, PullMutationState::Closed));
+    assert_eq!(repo.pull(1).unwrap().version, 2);
+
+    assert!(matches!(send_pull(&server, &check(597, 2)).state, PullMutationState::Applied { receipt } if receipt.revision == 3));
+    // Neither an exact replay nor a change confined to another branch invalidates main.
+    manage(594, 2, a);
+    let other = HostingRule { reference: "refs/heads/other".into(), ..main.clone() };
+    manage(603, 3, HostingChange::Protect(vec![main, other]));
+    let fresh = merge(598, 3);
+    let merged = send_pull(&server, &fresh);
+    assert!(matches!(&merged.state, PullMutationState::Applied { receipt } if receipt.merged_commit.as_ref() == Some(&head)));
+    assert_eq!(repo.resolve("main").unwrap(), head);
+
+    manage(599, 4, HostingChange::Protect(vec![main_rule(vec![MergeMethod::Squash])]));
+    assert_eq!(recover_pull(&temp.0, 600, &fresh.0, RecoveryAuditAction::Inspect), merged);
+    assert_eq!(repo.resolve("main").unwrap(), head);
+}
+
 #[test]
 fn strict_merge_methods_reconcile_the_original_publication() {
     use wasm_git::pull::{MergeMethod,PullState};
-    use protocol::{PullMutation,PullMutationCommand,PullMutationStatus,PullMutationState,RecoveryAuditAction,OperationRecoveryRequest};
+    use protocol::PullMutationState;
     for method in [MergeMethod::FastForward, MergeMethod::Merge, MergeMethod::Squash] {
-        let temp = Temp::new(); fs::set_permissions(&temp.0,fs::Permissions::from_mode(0o700)).unwrap();
-        let source = Repository::init(temp.0.join("source")).unwrap();
-        let base = source.commit(WASM,"base").unwrap();
-        source.create_branch("topic",&base).unwrap(); source.switch_branch("topic").unwrap();
-        let head = source.commit(WASM,"topic").unwrap(); source.switch_branch("main").unwrap();
-        let repo = Repository::clone_local(temp.0.join("source"),temp.0.join("project")).unwrap();
-        set_policy(&temp.0,0,policy(true,true));
-        let server=Server::start(&temp.0,true,None);
-        let issue_mutation=|n,token,command| {
-            let original=issuance(n,"alice",token,request("project",Operation::PullMutation {mutation:PullMutation {version:1,operation_id:id(n),command}}),&[],now()+120);
-            issue(&temp.0,&original); original
-        };
-        let create=issue_mutation(581,"create",PullMutationCommand::Create {source_branch:"topic".into(),base_branch:"main".into(),base:base.clone(),head:head.clone(),title:"A change".into(),body:String::new(),draft:false});
-        assert!(rpc(&server.address,"create",&create.request,&[]).packet().0.ok);
-        let merge=issue_mutation(582,"merge",PullMutationCommand::Merge { number:1,revision:1,head:head.clone(),base:base.clone(),method,message:"Integrate change".into() });
+        let temp = Temp::new();
+        let (server, repo, base, head) = strict_merge_fixture(&temp.0);
+        let (merge, token) = issue_pull(&temp.0, 582, "alice", PullMutationCommand::Merge { number:1,revision:1,head:head.clone(),base:base.clone(),method,message:"Integrate change".into() });
         let mut packet=Vec::new(); protocol::write_packet(&mut packet,&merge.request,&[]).unwrap();
         let mut client=TcpStream::connect(&server.address).unwrap();
-        write!(client,"POST /v1/wasm-git HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer merge\r\nContent-Length: {}\r\n\r\n",packet.len()).unwrap();
+        write!(client,"POST /v1/wasm-git HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n",packet.len()).unwrap();
         client.write_all(&packet).unwrap(); client.shutdown(Shutdown::Write).unwrap(); drop(client);
         let deadline=Instant::now()+Duration::from_secs(10);
         while repo.pull(1).is_ok_and(|p|p.state!=PullState::Merged) && Instant::now()<deadline { std::thread::sleep(Duration::from_millis(10)); }
-        let recovery=OperationRecoveryRequest {version:1,recovery_id:id(583),original:merge.clone(),action:RecoveryAuditAction::Inspect,reconcile:vec![]};
-        let output=success(command(&temp.0,"operation-recover",&recovery));
-        let envelope:CommandEnvelope<protocol::OperationRecoveryReply>=serde_json::from_value(output).unwrap();
-        let result=envelope.validate_for("operation-recover",0).unwrap().unwrap(); result.validate_for(&recovery).unwrap();
-        let protocol::RecoveryState::Pull {status}= &result.state else {panic!("missing merge status")};
+        let status = recover_pull(&temp.0, 583, &merge, RecoveryAuditAction::Inspect);
         let PullMutationState::Applied {receipt}= &status.state else {panic!("unconfirmed merge: {:?}",status.state)};
         assert_eq!(receipt.revision,3); assert_eq!(repo.state().unwrap().tip(),receipt.merged_commit.as_ref());
         let merged=repo.read_commit(receipt.merged_commit.as_ref().unwrap()).unwrap();
         match method { MergeMethod::FastForward=>assert_eq!(merged.id,head), MergeMethod::Squash=>assert_eq!(merged.commit.parents,vec![base]),
             MergeMethod::Merge=>assert_eq!(merged.commit.parents,vec![base,head]) };
-        let (response,bytes)=rpc(&server.address,"merge",&merge.request,&[]).packet(); assert!(response.ok);
-        assert_eq!(&binary::decode::<PullMutationStatus>(&bytes).unwrap(),status);
+        let (response,bytes)=rpc(&server.address,&token,&merge.request,&[]).packet(); assert!(response.ok);
+        assert_eq!(binary::decode::<PullMutationStatus>(&bytes).unwrap(),status);
     }
 }
 

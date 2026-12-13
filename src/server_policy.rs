@@ -171,6 +171,27 @@ pub(super) fn query(root: &Path, request: &PolicyQueryRequest) -> Result<PolicyQ
     ledger::query(root, request)
 }
 
+// Protection management and PR requests already hold the root gate. Taking
+// it again here would deadlock a management request holding its exclusive side.
+pub(super) fn protection_watermark(root: &Path) -> Result<u64, String> {
+    ledger::protection_watermark(root)
+}
+
+pub(super) fn check_cutoff(root: &Path, repository: &str, reference: &str) -> Result<u64, String> {
+    hosting_store::check_cutoff(root, repository, reference)
+}
+
+pub(super) fn check_issued_after(
+    root: &Path,
+    repository: &str,
+    actor: &str,
+    operation_id: &str,
+    request_sha256: &str,
+    cutoff: u64,
+) -> Result<bool, String> {
+    ledger::check_issued_after(root, repository, actor, operation_id, request_sha256, cutoff)
+}
+
 pub(super) fn issue_credential(
     root: &Path,
     request: &protocol::OperationCredentialRequest,
@@ -400,7 +421,7 @@ fn load_compiled(path: &Path) -> Result<ServerPolicy, String> {
     Ok(policy)
 }
 
-fn matches(pattern: &str, value: &str) -> bool {
+pub(super) fn matches(pattern: &str, value: &str) -> bool {
     pattern
         .strip_suffix('*')
         .map_or(pattern == value, |prefix| value.starts_with(prefix))
