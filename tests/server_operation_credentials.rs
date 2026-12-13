@@ -1883,12 +1883,15 @@ fn strict_merge_methods_reconcile_the_original_publication() {
         write!(client,"POST /v1/wasm-git HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n",packet.len()).unwrap();
         client.write_all(&packet).unwrap();
         client.shutdown(Shutdown::Write).unwrap();
+        // The server publishes before writing the HTTP header. Wait for that
+        // boundary without taking the repository writer lock or consuming
+        // the acknowledgement, then discard the connection.
+        client
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        assert_eq!(client.peek(&mut [0u8; 1]).unwrap(), 1);
         drop(client);
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while repo.pull(1).is_ok_and(|p| p.state != PullState::Merged) && Instant::now() < deadline
-        {
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        assert_eq!(repo.pull(1).unwrap().state, PullState::Merged);
         let status = recover_pull(&temp.0, 583, &merge, RecoveryAuditAction::Inspect);
         let PullMutationState::Applied { receipt } = &status.state else {
             panic!("unconfirmed merge: {:?}", status.state)
