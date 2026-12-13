@@ -235,6 +235,48 @@ fn previously_recorded_check_is_not_trusted_after_issuer_removal() {
         .unwrap_err()
         .contains("check"));
 }
+
+#[test]
+fn latest_check_cannot_fall_back_after_issuer_change() {
+    let initial = json!({"repository":"project","branches":["refs/heads/main"],"required_reviews":0,
+        "required_checks":["build"],"check_issuers":{"build":["ci","bob"]}});
+    let restricted = json!({"repository":"project","branches":["refs/heads/*"],"required_reviews":0,
+        "required_checks":["build"],"check_issuers":{"build":["ci"]}});
+    for (state, rules) in [
+        (CheckState::Failure, json!([restricted])),
+        (CheckState::Success, json!([initial, restricted])),
+    ] {
+        let t = Temp::new();
+        let (repo, _, base, head) = fixture(&t);
+        let start = |rules| {
+            let protection = json!({"version":1,"rules":rules});
+            Server::start_with_protection(&t.0, Some(protection), &[])
+        };
+        let s = start(json!([initial]));
+        let mut p = s.record("alice", create(false));
+        p = s.record("ci", check(&p, CheckState::Success));
+        p = s.record("bob", check(&p, state));
+        drop(s);
+        fs::remove_file(t.0.join("policy.bin")).unwrap();
+        fs::remove_file(t.0.join("protection.bin")).unwrap();
+
+        let s = start(rules);
+        assert!(s
+            .pull("alice", merge(&p, MergeMethod::FastForward))
+            .unwrap_err()
+            .contains("check"));
+        assert_eq!(repo.resolve("HEAD").unwrap(), base);
+        p = s.record("ci", check(&p, CheckState::Success));
+        assert!(s
+            .pull("bob", check(&p, CheckState::Failure))
+            .unwrap_err()
+            .contains("issuer"));
+        let merged = s.record("alice", merge(&p, MergeMethod::FastForward));
+        assert_eq!(merged.state, PullState::Merged);
+        assert_eq!(repo.resolve("HEAD").unwrap(), head);
+    }
+}
+
 impl Drop for Server {
     fn drop(&mut self) {
         let _ = self.child.kill();

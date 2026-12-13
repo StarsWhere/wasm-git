@@ -285,12 +285,10 @@ pub(super) fn approve(
             ));
         }
         for context in &r.required_checks {
+            // Every matching rule must accept the same latest result. Revoking
+            // its issuer must never revive an earlier success.
             let check = current.iter().rev().find(|e| {
-                matches!(&e.kind,PullEventKind::Check{context:c,..} if c==context)
-                    && r.check_issuers
-                        .get(context)
-                        .is_some_and(|allowed| allowed.contains(&e.actor))
-                    && can_write(settings, &e.actor, name, &p.base_branch).is_ok()
+                matches!(&e.kind, PullEventKind::Check { context: c, .. } if c == context)
             });
             if !check.is_some_and(|e| {
                 matches!(
@@ -299,7 +297,10 @@ pub(super) fn approve(
                         state: CheckState::Success,
                         ..
                     }
-                )
+                ) && r.check_issuers
+                    .get(context)
+                    .is_some_and(|allowed| allowed.contains(&e.actor))
+                    && can_write(settings, &e.actor, name, &p.base_branch).is_ok()
             }) {
                 return Err(format!(
                     "required check is missing or unsuccessful: {context}"
