@@ -492,9 +492,15 @@ fn crashed_worker_cannot_publish_after_fence() {
     });
     wait_for(&temp.0.join("hook-started"));
     for name in ["index.lock", "write.lock"] {
-        let held = fs::OpenOptions::new().read(true).write(true)
-            .open(temp.0.join("project/.wasm-git").join(name)).unwrap();
-        assert!(held.try_lock().is_err(), "{name} must exclude another process");
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(temp.0.join("project/.wasm-git").join(name))
+            .unwrap();
+        assert!(
+            held.try_lock().is_err(),
+            "{name} must exclude another process"
+        );
     }
     one.child.kill().unwrap();
     one.child.wait().unwrap();
@@ -505,7 +511,13 @@ fn crashed_worker_cannot_publish_after_fence() {
         .and_then(|r| r.resolve("crashed"))
         .unwrap_err();
     assert!(!error.contains("locked"));
-    assert!(rpc(&two.address, reference("after-crash", &repo.resolve("HEAD").unwrap())).ok);
+    assert!(
+        rpc(
+            &two.address,
+            reference("after-crash", &repo.resolve("HEAD").unwrap())
+        )
+        .ok
+    );
     set(&temp.0, "revoke.json", &update('b', 1, policy(false, true)));
     assert!(
         !rpc(
@@ -533,30 +545,81 @@ fn killed_stdio_receive_releases_repository_and_index_locks() {
     set(&temp.0, "first.json", &update('a', 0, policy(true, true)));
     let hook = hook(&temp.0);
     let mut child = Command::new(env!("CARGO_BIN_EXE_wasm-git-server"))
-        .args(["--stdio", "--root", temp.0.to_str().unwrap(), "--policy", temp.0.join("unused-bootstrap").to_str().unwrap(), "--principal", "alice", "--pre-receive", hook.to_str().unwrap()])
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-    child.stdin.take().unwrap().write_all(&packet(reference("stdio-crashed", &tip))).unwrap();
+        .args([
+            "--stdio",
+            "--root",
+            temp.0.to_str().unwrap(),
+            "--policy",
+            temp.0.join("unused-bootstrap").to_str().unwrap(),
+            "--principal",
+            "alice",
+            "--pre-receive",
+            hook.to_str().unwrap(),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&packet(reference("stdio-crashed", &tip)))
+        .unwrap();
     let mut process = Process(child);
     wait_for(&temp.0.join("hook-started"));
     for name in ["index.lock", "write.lock"] {
-        let held = fs::OpenOptions::new().read(true).write(true)
-            .open(temp.0.join("project/.wasm-git").join(name)).unwrap();
-        assert!(held.try_lock().is_err(), "{name} must exclude another process");
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(temp.0.join("project/.wasm-git").join(name))
+            .unwrap();
+        assert!(
+            held.try_lock().is_err(),
+            "{name} must exclude another process"
+        );
     }
     process.0.kill().unwrap();
     assert!(!process.0.wait().unwrap().success());
     fs::write(temp.0.join("hook-release"), b"release").unwrap();
     wait_for(&temp.0.join("hook-finished"));
-    let error = Repository::open(temp.0.join("project")).and_then(|repo| repo.resolve("stdio-crashed")).unwrap_err();
+    let error = Repository::open(temp.0.join("project"))
+        .and_then(|repo| repo.resolve("stdio-crashed"))
+        .unwrap_err();
     assert!(!error.contains("locked"));
 
     let mut retry = Command::new(env!("CARGO_BIN_EXE_wasm-git-server"))
-        .args(["--stdio", "--root", temp.0.to_str().unwrap(), "--policy", temp.0.join("unused-bootstrap").to_str().unwrap(), "--principal", "alice"])
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-    retry.stdin.take().unwrap().write_all(&packet(reference("stdio-after-crash", &tip))).unwrap();
+        .args([
+            "--stdio",
+            "--root",
+            temp.0.to_str().unwrap(),
+            "--policy",
+            temp.0.join("unused-bootstrap").to_str().unwrap(),
+            "--principal",
+            "alice",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    retry
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&packet(reference("stdio-after-crash", &tip)))
+        .unwrap();
     let output = retry.wait_with_output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert!(protocol::read_complete_packet::<Response>(&output.stdout).unwrap().0.ok);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        protocol::read_complete_packet::<Response>(&output.stdout)
+            .unwrap()
+            .0
+            .ok
+    );
 }
 
 #[test]
@@ -589,7 +652,10 @@ fn grant_expiring_during_hook_is_checked_before_reference_journal() {
     let response = thread.join().unwrap();
     assert!(!response.ok);
     assert!(!response.publication_unknown);
-    assert!(response.error.unwrap().contains("authorization unavailable before delivery"));
+    assert!(response
+        .error
+        .unwrap()
+        .contains("authorization unavailable before delivery"));
     assert!(Repository::open(temp.0.join("project"))
         .unwrap()
         .resolve("expired")

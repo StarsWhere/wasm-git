@@ -183,7 +183,7 @@ fn concurrent_first_acquisition_publishes_only_one_stable_lock_inode() {
                 }
             }
         });
-        write!(stdin, "start\n").unwrap();
+        writeln!(stdin, "start").unwrap();
         stdin.flush().unwrap();
         match rx.recv_timeout(Duration::from_secs(30)) {
             Ok(line) => assert_eq!(line, "start: ok"),

@@ -529,11 +529,29 @@ fn authenticated_retention_rpc_and_cli_preserve_fixed_bytes_and_tombstones() {
     let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
     assert_eq!(value["protocol"], "wasm-git.command");
     assert_eq!(value["result"]["value"]["State"]["record"]["operation"], id);
-    let request = serde_json::to_string(&protocol::RetentionRequest { version: 1, command: protocol::RetentionCommand::Query { operation: id.clone() } }).unwrap();
+    let request = serde_json::to_string(&protocol::RetentionRequest {
+        version: 1,
+        command: protocol::RetentionCommand::Query {
+            operation: id.clone(),
+        },
+    })
+    .unwrap();
     for (exit, expected) in [(0, true), (1, false)] {
-        let validation = format!(r#"{{"kind":"retention_cli_reply","repository":"project","request":{request},"process_exit":{exit},"response":{raw}}}"#);
-        let mut child = Command::new(env!("CARGO_BIN_EXE_wasm-git")).args(["--format", "json", "integration-validate"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-        child.stdin.take().unwrap().write_all(validation.as_bytes()).unwrap();
+        let validation = format!(
+            r#"{{"kind":"retention_cli_reply","repository":"project","request":{request},"process_exit":{exit},"response":{raw}}}"#
+        );
+        let mut child = Command::new(env!("CARGO_BIN_EXE_wasm-git"))
+            .args(["--format", "json", "integration-validate"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(validation.as_bytes())
+            .unwrap();
         assert_eq!(child.wait_with_output().unwrap().status.success(), expected);
     }
     assert!(
@@ -604,20 +622,63 @@ fn authenticated_retention_rpc_and_cli_preserve_fixed_bytes_and_tombstones() {
 fn shared_common_metadata_does_not_cross_logical_repository_scopes() {
     let t = Temp::new();
     let repo = Repository::init(t.0.join("project")).unwrap();
-    let commit = repo.commit_files_on_branch(&std::collections::BTreeMap::from([("module.wasm".into(), WASM.to_vec())]), "initial", &[], "main", None, None).unwrap();
-    repo.add_linked_worktree(&t.0.join("alias"), "alias-branch", Some(&commit), None).unwrap();
+    let commit = repo
+        .commit_files_on_branch(
+            &std::collections::BTreeMap::from([("module.wasm".into(), WASM.to_vec())]),
+            "initial",
+            &[],
+            "main",
+            None,
+            None,
+        )
+        .unwrap();
+    repo.add_linked_worktree(&t.0.join("alias"), "alias-branch", Some(&commit), None)
+        .unwrap();
     let input = t.0.join("policy.json");
     let policy = t.0.join("policy.bin");
     fs::write(&input, json!({"version":3,"principals":[{"name":"owner","token_sha256":format!("{:x}",Sha256::digest(b"hosting-test")),"grants":[{"repository":"*","read":true,"write":["refs/heads/*"],"force":false,"create":false,"release_retention":true}]}]}).to_string()).unwrap();
-    success(Command::new(env!("CARGO_BIN_EXE_wasm-git-server")).args(["compile-policy", input.to_str().unwrap(), policy.to_str().unwrap()]).output().unwrap());
-    let server = Server::start(&t.0, &["--allow-write", "--policy", policy.to_str().unwrap()]);
+    success(
+        Command::new(env!("CARGO_BIN_EXE_wasm-git-server"))
+            .args([
+                "compile-policy",
+                input.to_str().unwrap(),
+                policy.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap(),
+    );
+    let server = Server::start(
+        &t.0,
+        &["--allow-write", "--policy", policy.to_str().unwrap()],
+    );
     let bytes = b"frozen upload";
-    let binding = protocol::UploadBinding::for_payload(Operation::Push { branch: "topic".into(), expected: None, force: false }, bytes).unwrap();
+    let binding = protocol::UploadBinding::for_payload(
+        Operation::Push {
+            branch: "topic".into(),
+            expected: None,
+            force: false,
+        },
+        bytes,
+    )
+    .unwrap();
     let session = "d".repeat(64);
-    let chunk = || Operation::ScopedUploadSlice { session: session.clone(), binding: binding.clone(), offset: 0 };
-    let apply = || Operation::ApplyScopedUpload { session: session.clone(), binding: binding.clone() };
-    let cancel = || Operation::CancelScopedUpload { session: session.clone(), binding: binding.clone() };
-    let query = || Operation::QueryScopedUpload { session: session.clone(), binding: binding.clone() };
+    let chunk = || Operation::ScopedUploadSlice {
+        session: session.clone(),
+        binding: binding.clone(),
+        offset: 0,
+    };
+    let apply = || Operation::ApplyScopedUpload {
+        session: session.clone(),
+        binding: binding.clone(),
+    };
+    let cancel = || Operation::CancelScopedUpload {
+        session: session.clone(),
+        binding: binding.clone(),
+    };
+    let query = || Operation::QueryScopedUpload {
+        session: session.clone(),
+        binding: binding.clone(),
+    };
     assert!(server.rpc("project", chunk(), bytes).0.ok);
     assert!(!server.rpc("alias", chunk(), bytes).0.ok);
     assert!(!server.rpc("alias", apply(), &[]).0.ok);
@@ -627,12 +688,77 @@ fn shared_common_metadata_does_not_cross_logical_repository_scopes() {
     assert!(server.rpc("project", cancel(), &[]).0.ok);
     assert!(!server.rpc("project", chunk(), bytes).0.ok);
     let operation = "e".repeat(64);
-    let prepare = protocol::RetentionCommand::Prepare { operation: operation.clone(), commit, paths: vec!["module.wasm".into()] };
-    assert!(server.rpc("project", Operation::ReleaseRetention { command: prepare }, &[]).0.ok);
-    assert!(!server.rpc("alias", Operation::ReleaseRetention { command: protocol::RetentionCommand::Query { operation: operation.clone() } }, &[]).0.ok);
-    assert!(!server.rpc("alias", Operation::ReleaseRetention { command: protocol::RetentionCommand::Read { operation: operation.clone(), path: "module.wasm".into(), offset: 0 } }, &[]).0.ok);
-    assert!(!server.rpc("alias", Operation::ReleaseRetention { command: protocol::RetentionCommand::Close { operation: operation.clone() } }, &[]).0.ok);
-    assert!(server.rpc("project", Operation::ReleaseRetention { command: protocol::RetentionCommand::Query { operation } }, &[]).0.ok);
+    let prepare = protocol::RetentionCommand::Prepare {
+        operation: operation.clone(),
+        commit,
+        paths: vec!["module.wasm".into()],
+    };
+    assert!(
+        server
+            .rpc(
+                "project",
+                Operation::ReleaseRetention { command: prepare },
+                &[]
+            )
+            .0
+            .ok
+    );
+    assert!(
+        !server
+            .rpc(
+                "alias",
+                Operation::ReleaseRetention {
+                    command: protocol::RetentionCommand::Query {
+                        operation: operation.clone()
+                    }
+                },
+                &[]
+            )
+            .0
+            .ok
+    );
+    assert!(
+        !server
+            .rpc(
+                "alias",
+                Operation::ReleaseRetention {
+                    command: protocol::RetentionCommand::Read {
+                        operation: operation.clone(),
+                        path: "module.wasm".into(),
+                        offset: 0
+                    }
+                },
+                &[]
+            )
+            .0
+            .ok
+    );
+    assert!(
+        !server
+            .rpc(
+                "alias",
+                Operation::ReleaseRetention {
+                    command: protocol::RetentionCommand::Close {
+                        operation: operation.clone()
+                    }
+                },
+                &[]
+            )
+            .0
+            .ok
+    );
+    assert!(
+        server
+            .rpc(
+                "project",
+                Operation::ReleaseRetention {
+                    command: protocol::RetentionCommand::Query { operation }
+                },
+                &[]
+            )
+            .0
+            .ok
+    );
 }
 
 #[test]
@@ -640,50 +766,121 @@ fn native_integration_validator_rejects_duplicate_unknown_and_unsafe_json() {
     fn validate(input: &str) -> std::process::Output {
         let mut child = Command::new(env!("CARGO_BIN_EXE_wasm-git"))
             .args(["--format", "json", "integration-validate"])
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-        child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
         child.wait_with_output().unwrap()
     }
     let id = "a".repeat(64);
     let request = format!(r#"{{"version":1,"command":{{"Query":{{"operation":"{id}"}}}}}}"#);
-    let valid = format!(r#"{{"kind":"retention_reply","repository":"project","request":{request},"reply":{{"State":{{"version":2,"repository":"project","operation":"{id}","record":null}}}}}}"#);
+    let valid = format!(
+        r#"{{"kind":"retention_reply","repository":"project","request":{request},"reply":{{"State":{{"version":2,"repository":"project","operation":"{id}","record":null}}}}}}"#
+    );
     assert!(validate(&valid).status.success());
-    let duplicate_version = format!(r#"{{"kind":"retention_request","request":{{"version":1,"version":1,"command":{{"Query":{{"operation":"{id}"}}}}}}}}"#);
+    let duplicate_version = format!(
+        r#"{{"kind":"retention_request","request":{{"version":1,"version":1,"command":{{"Query":{{"operation":"{id}"}}}}}}}}"#
+    );
     assert!(!validate(&duplicate_version).status.success());
-    let duplicate_repository = valid.replacen("\"repository\":\"project\"", "\"repository\":\"project\",\"repository\":\"other\"", 1);
+    let duplicate_repository = valid.replacen(
+        "\"repository\":\"project\"",
+        "\"repository\":\"project\",\"repository\":\"other\"",
+        1,
+    );
     assert!(!validate(&duplicate_repository).status.success());
     let unknown = valid.replace("\"record\":null", "\"record\":null,\"ignored\":true");
     assert!(!validate(&unknown).status.success());
     let file = format!(r#"{{"blob":"{id}","sha256":"{id}","size":8}}"#);
-    let record = format!(r#"{{"version":2,"operation":"{id}","actor":"publisher","state":"Prepared","repository":"project","commit":"{id}","files":{{"m.wasm":{file}}}}}"#);
+    let record = format!(
+        r#"{{"version":2,"operation":"{id}","actor":"publisher","state":"Prepared","repository":"project","commit":"{id}","files":{{"m.wasm":{file}}}}}"#
+    );
     let mapped = valid.replace("\"record\":null", &format!("\"record\":{record}"));
     assert!(validate(&mapped).status.success());
-    let duplicate_map = mapped.replace(&format!(r#""m.wasm":{file}"#), &format!(r#""m.wasm":{file},"m.wasm":{file}"#));
+    let duplicate_map = mapped.replace(
+        &format!(r#""m.wasm":{file}"#),
+        &format!(r#""m.wasm":{file},"m.wasm":{file}"#),
+    );
     assert!(!validate(&duplicate_map).status.success());
-    let raw_response = format!(r#"{{"protocol":"wasm-git.command","version":1,"command":"retention-rpc","ok":true,"exit_code":0,"result":{{"kind":"data","value":{{"State":{{"version":2,"repository":"project","operation":"{id}","record":null}}}}}},"error":null}}"#);
-    let embedded = format!(r#"{{"kind":"retention_cli_reply","repository":"project","request":{request},"process_exit":0,"response":{raw_response}}}"#);
+    let raw_response = format!(
+        r#"{{"protocol":"wasm-git.command","version":1,"command":"retention-rpc","ok":true,"exit_code":0,"result":{{"kind":"data","value":{{"State":{{"version":2,"repository":"project","operation":"{id}","record":null}}}}}},"error":null}}"#
+    );
+    let embedded = format!(
+        r#"{{"kind":"retention_cli_reply","repository":"project","request":{request},"process_exit":0,"response":{raw_response}}}"#
+    );
     assert!(validate(&embedded).status.success());
-    assert!(!validate(&embedded.replacen("\"protocol\":\"wasm-git.command\",\"version\":1", "\"protocol\":\"wasm-git.command\",\"version\":1,\"version\":1", 1)).status.success());
-    let safe = format!(r#"{{"kind":"retention_request","request":{{"version":1,"command":{{"Read":{{"operation":"{id}","path":"m.wasm","offset":9007199254740991}}}}}}}}"#);
+    assert!(!validate(&embedded.replacen(
+        "\"protocol\":\"wasm-git.command\",\"version\":1",
+        "\"protocol\":\"wasm-git.command\",\"version\":1,\"version\":1",
+        1
+    ))
+    .status
+    .success());
+    let safe = format!(
+        r#"{{"kind":"retention_request","request":{{"version":1,"command":{{"Read":{{"operation":"{id}","path":"m.wasm","offset":9007199254740991}}}}}}}}"#
+    );
     assert!(validate(&safe).status.success());
-    assert!(!validate(&safe.replace("9007199254740991", "9007199254740992")).status.success());
-    let raw_capabilities = success(Command::new(env!("CARGO_BIN_EXE_wasm-git")).args(["--format", "json", "integration-capabilities"]).output().unwrap());
+    assert!(
+        !validate(&safe.replace("9007199254740991", "9007199254740992"))
+            .status
+            .success()
+    );
+    let raw_capabilities = success(
+        Command::new(env!("CARGO_BIN_EXE_wasm-git"))
+            .args(["--format", "json", "integration-capabilities"])
+            .output()
+            .unwrap(),
+    );
     let capabilities: serde_json::Value = serde_json::from_str(&raw_capabilities).unwrap();
-    assert_eq!(capabilities["result"]["value"]["node_safe_integer_max"], 9_007_199_254_740_991_u64);
-    assert_eq!(capabilities["result"]["value"]["authorization_natural_expiry"], false);
-    assert_eq!(capabilities["result"]["value"]["authorization_revocation_fence"], cfg!(all(target_os = "linux", target_arch = "x86_64", any(target_env = "gnu", target_env = "musl"))));
-    let input = json!({"kind":"capabilities","capabilities":capabilities["result"]["value"]}).to_string();
+    assert_eq!(
+        capabilities["result"]["value"]["node_safe_integer_max"],
+        9_007_199_254_740_991_u64
+    );
+    assert_eq!(
+        capabilities["result"]["value"]["authorization_natural_expiry"],
+        false
+    );
+    assert_eq!(
+        capabilities["result"]["value"]["authorization_revocation_fence"],
+        cfg!(all(
+            target_os = "linux",
+            target_arch = "x86_64",
+            any(target_env = "gnu", target_env = "musl")
+        ))
+    );
+    let input =
+        json!({"kind":"capabilities","capabilities":capabilities["result"]["value"]}).to_string();
     assert!(validate(&input).status.success());
-    let input = format!(r#"{{"kind":"capabilities_cli_reply","process_exit":0,"response":{raw_capabilities}}}"#);
+    let input = format!(
+        r#"{{"kind":"capabilities_cli_reply","process_exit":0,"response":{raw_capabilities}}}"#
+    );
     assert!(validate(&input).status.success());
-    assert!(!validate(&input.replace("\"process_exit\":0", "\"process_exit\":1")).status.success());
-    let failed = Command::new(env!("CARGO_BIN_EXE_wasm-git")).args(["--format", "json", "integration-capabilities", "unexpected"]).output().unwrap();
+    assert!(
+        !validate(&input.replace("\"process_exit\":0", "\"process_exit\":1"))
+            .status
+            .success()
+    );
+    let failed = Command::new(env!("CARGO_BIN_EXE_wasm-git"))
+        .args(["--format", "json", "integration-capabilities", "unexpected"])
+        .output()
+        .unwrap();
     let exit = failed.status.code().unwrap();
     assert_ne!(exit, 0);
     let raw_failure = String::from_utf8(failed.stdout).unwrap();
-    let failed_input = format!(r#"{{"kind":"capabilities_cli_reply","process_exit":{exit},"response":{raw_failure}}}"#);
+    let failed_input = format!(
+        r#"{{"kind":"capabilities_cli_reply","process_exit":{exit},"response":{raw_failure}}}"#
+    );
     assert!(validate(&failed_input).status.success());
-    assert!(!validate(&failed_input.replace(&format!("\"process_exit\":{exit}"), "\"process_exit\":0")).status.success());
+    assert!(!validate(
+        &failed_input.replace(&format!("\"process_exit\":{exit}"), "\"process_exit\":0")
+    )
+    .status
+    .success());
 }
 
 #[test]

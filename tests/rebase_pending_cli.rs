@@ -675,7 +675,11 @@ fn pending_controls_locks_partial_status_and_history_guards_are_consistent() {
     t.stage("a.wasm", UNKNOWN);
     ok(&["reset", t.root(), "--", "a.wasm"]);
     ok(&["restore", t.root(), "--", "a.wasm"]);
-    let held = fs::OpenOptions::new().read(true).write(true).open(t.path(".wasm-git/index.lock")).unwrap();
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(t.path(".wasm-git/index.lock"))
+        .unwrap();
     held.try_lock().unwrap();
     rejected(&t, &["rebase", t.root(), "--skip"]);
     rejected(&t, &["rebase", t.root(), "--abort"]);

@@ -58,7 +58,10 @@ pub fn validate(bytes: &[u8], features: F) -> Result<(), String> {
     Validator::new_with_features(features)
         .validate_all(bytes)
         .map_err(|e| e.to_string())?;
-    validate_memtag_metadata(bytes, features.contains(F::ADM_EXTENSION | F::MEMTAG_EXTENSION))?;
+    validate_memtag_metadata(
+        bytes,
+        features.contains(F::ADM_EXTENSION | F::MEMTAG_EXTENSION),
+    )?;
     Ok(())
 }
 
