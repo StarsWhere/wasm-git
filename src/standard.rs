@@ -1761,10 +1761,24 @@ impl<'a> Collector<'a> {
     }
     fn memory_type(&mut self, path: &str, span: Span, ty: MemoryType) {
         if let Some(bits) = ty.adm_bits {
-            self.record(path, span, "adm_extension", "structure", &format!("WasmADM memory ignores {bits} high address bits"), None);
+            self.record(
+                path,
+                span,
+                "adm_extension",
+                "structure",
+                &format!("WasmADM memory ignores {bits} high address bits"),
+                None,
+            );
         }
         if ty.memtag {
-            self.record(path, span, "memtag_extension", "structure", "four-bit WasmMTE tags on the declared memory", None);
+            self.record(
+                path,
+                span,
+                "memtag_extension",
+                "structure",
+                "four-bit WasmMTE tags on the declared memory",
+                None,
+            );
         }
         if ty.memory64 {
             self.record(

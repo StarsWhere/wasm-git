@@ -257,7 +257,11 @@ fn invalid_leases_branch_and_locks_never_publish_staged_bytes() {
     }
     for name in ["index.lock", "write.lock"] {
         let lock = t.path(&format!(".wasm-git/{name}"));
-        let held = fs::OpenOptions::new().read(true).write(true).open(&lock).unwrap();
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&lock)
+            .unwrap();
         held.try_lock().unwrap();
         let locked = snapshot(&t.0);
         fail(&[

@@ -188,7 +188,10 @@ fn edit_trust(
     let mut lock = path.as_os_str().to_owned();
     lock.push(".lock");
     let lock = PathBuf::from(lock);
-    let parent = lock.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let parent = lock
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     let guard = crate::platform_fs::acquire_lock(&lock, parent)?;
     let mut trusted = match fs::symlink_metadata(path) {
         Ok(_) => crate::binary::decode::<TrustedAuthors>(&read_regular(path)?)?,

@@ -527,7 +527,11 @@ fn verified_snapshot_and_writer_lock_are_required_but_reset_skips_object_decode(
     let t = Temp::new();
     let c = linear(&t);
     t.bisect(&["start", &c[6], &c[0]]);
-    let held = fs::OpenOptions::new().read(true).write(true).open(t.path(".wasm-git/write.lock")).unwrap();
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(t.path(".wasm-git/write.lock"))
+        .unwrap();
     held.try_lock().unwrap();
     for action in ["status", "good", "reset"] {
         t.reject(&[action]);

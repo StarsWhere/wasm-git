@@ -923,7 +923,12 @@ fn exchange(
         || matches!(&operation, Operation::ApplyUpload { operation, .. } if !matches!(**operation, Operation::CheckBatch {} | Operation::PublishPartial { dry_run: true }));
     let publishes = publishes
         || matches!(&operation, Operation::ApplyScopedUpload { binding, .. } if !matches!(*binding.operation, Operation::CheckBatch {} | Operation::PublishPartial { dry_run: true }));
-    let upload_mutation = matches!(&operation, Operation::UploadChunk { .. } | Operation::ScopedUploadSlice { .. } | Operation::CancelScopedUpload { .. });
+    let upload_mutation = matches!(
+        &operation,
+        Operation::UploadChunk { .. }
+            | Operation::ScopedUploadSlice { .. }
+            | Operation::CancelScopedUpload { .. }
+    );
     let uncertain = |error: String| {
         if upload_mutation {
             format!("remote upload outcome is unknown: {error}; query the original operation")
@@ -1161,13 +1166,22 @@ pub fn retention_cli(args: &[String]) -> RepositoryResult<String> {
 }
 
 pub fn integration_validate_cli(args: &[String]) -> RepositoryResult<String> {
-    if !args.is_empty() { return Err("usage: wasm-git --format json integration-validate < VALIDATION.json".into()); }
+    if !args.is_empty() {
+        return Err("usage: wasm-git --format json integration-validate < VALIDATION.json".into());
+    }
     let limit = protocol::MAX_PACKET_BYTES.saturating_mul(4);
     let mut input = Vec::new();
-    std::io::stdin().lock().take(limit as u64 + 1).read_to_end(&mut input).map_err(|e| e.to_string())?;
-    if input.len() > limit { return Err("integration validation input exceeds bound".into()); }
+    std::io::stdin()
+        .lock()
+        .take(limit as u64 + 1)
+        .read_to_end(&mut input)
+        .map_err(|e| e.to_string())?;
+    if input.len() > limit {
+        return Err("integration validation input exceeds bound".into());
+    }
     protocol::validate_node_safe_json(&input)?;
-    let request: protocol::IntegrationValidation = serde_json::from_slice(&input).map_err(|e| format!("invalid integration validation request: {e}"))?;
+    let request: protocol::IntegrationValidation = serde_json::from_slice(&input)
+        .map_err(|e| format!("invalid integration validation request: {e}"))?;
     request.validate()?;
     serde_json::to_string(&request).map_err(|e| e.to_string())
 }
@@ -1259,10 +1273,18 @@ pub fn scoped_upload_cli(args: &[String]) -> RepositoryResult<String> {
     let validated_request = request.clone();
     let (session, binding, operation, payload, kind) = match request.command {
         protocol::ScopedUploadCommand::Chunk { chunk, bytes } => (
-            chunk.scope.session.clone(), chunk.scope.binding.clone(), Operation::UploadChunk { chunk }, bytes, 3,
+            chunk.scope.session.clone(),
+            chunk.scope.binding.clone(),
+            Operation::UploadChunk { chunk },
+            bytes,
+            3,
         ),
         protocol::ScopedUploadCommand::QueryChunk { chunk } => (
-            chunk.scope.session.clone(), chunk.scope.binding.clone(), Operation::QueryChunk { chunk }, Vec::new(), 3,
+            chunk.scope.session.clone(),
+            chunk.scope.binding.clone(),
+            Operation::QueryChunk { chunk },
+            Vec::new(),
+            3,
         ),
         protocol::ScopedUploadCommand::Slice {
             session,
@@ -1313,36 +1335,45 @@ pub fn scoped_upload_cli(args: &[String]) -> RepositoryResult<String> {
     let expected_repository = parse_url(&remote.url)?.repository().to_owned();
     let (response, payload) = exchange(&remote, operation, &payload, false)?;
     let finish = || -> RepositoryResult<String> {
-    let reply = match kind {
-        3 => protocol::ScopedUploadReply::Chunk { version: 1, status: crate::binary::decode(&payload)? },
-        0 if payload.is_empty() => protocol::ScopedUploadReply::Acknowledged {
-            version: 1,
-            session,
-        },
-        1 => protocol::ScopedUploadReply::Applied {
-            version: 1,
-            session,
-            response,
-            payload,
-        },
-        2 => {
-            let status: protocol::ScopedUploadStatus = crate::binary::decode(&payload)?;
-            status.validate_for(&expected_repository, &session, &binding)?;
-            protocol::ScopedUploadReply::Status {
+        let reply = match kind {
+            3 => protocol::ScopedUploadReply::Chunk {
+                version: 1,
+                status: crate::binary::decode(&payload)?,
+            },
+            0 if payload.is_empty() => protocol::ScopedUploadReply::Acknowledged {
                 version: 1,
                 session,
-                status,
+            },
+            1 => protocol::ScopedUploadReply::Applied {
+                version: 1,
+                session,
+                response,
+                payload,
+            },
+            2 => {
+                let status: protocol::ScopedUploadStatus = crate::binary::decode(&payload)?;
+                status.validate_for(&expected_repository, &session, &binding)?;
+                protocol::ScopedUploadReply::Status {
+                    version: 1,
+                    session,
+                    status,
+                }
             }
-        }
-        _ => return Err("invalid scoped upload response".into()),
-    };
-    reply.validate_for(&expected_repository, &validated_request)?;
-    serde_json::to_string(&reply).map_err(|e| e.to_string())
+            _ => return Err("invalid scoped upload response".into()),
+        };
+        reply.validate_for(&expected_repository, &validated_request)?;
+        serde_json::to_string(&reply).map_err(|e| e.to_string())
     };
     finish().map_err(|error| {
-        if !matches!(&validated_request.command, protocol::ScopedUploadCommand::Query { .. } | protocol::ScopedUploadCommand::QueryChunk { .. }) {
+        if !matches!(
+            &validated_request.command,
+            protocol::ScopedUploadCommand::Query { .. }
+                | protocol::ScopedUploadCommand::QueryChunk { .. }
+        ) {
             format!("remote upload outcome is unknown: {error}; query the original operation")
-        } else { error }
+        } else {
+            error
+        }
     })
 }
 
